@@ -2,6 +2,11 @@
 
 Slay the Spire 2 内容 Mod 开发仓库（基于 [Alchyr.Sts2.Templates](https://www.nuget.org/packages/Alchyr.Sts2.Templates) + BaseLib）。
 
+## 文档
+
+- [DEV.md](DEV.md) — 开发文档 v0.1：火堆融合 Mod 落地指南（技术路线、API 验证清单）
+- [DESIGN.md](DESIGN.md) — 设计文档 v0.2：玩法与数值设计
+
 ## 环境要求
 
 | 组件 | 版本 | 说明 |

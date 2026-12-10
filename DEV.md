@@ -1,0 +1,639 @@
+# 开发文档 v0.1 —— 火堆融合 Mod 落地指南
+
+- 配套设计文档：[DESIGN.md](DESIGN.md)（v0.2）
+- 目标：给出**能直接开工**的技术路线，而不是一份 API 大全
+- 基准环境：StS2 正式版（C# + Godot）、RitsuLib、Harmony、Steam 创意工坊已开放
+
+> **重要前提**：本文所有 `⚠` 标记的成员名，都是我按公开 API 风格写的**占位**，
+> 必须用 ILSpy 反编译 `sts2.dll` 确认后再写死。凡是没标 `⚠` 的写法，均来自社区教程中已公开的用法。
+> 不要假设本文的类名与真实程序集一致——先做 §3 的验证清单。
+
+---
+
+## 0. 先看这一节：项目真正的三个难点
+
+很多人做这类 mod 会死在三个地方，而且都不是"玩法逻辑"：
+
+| 难点 | 为什么难 | 本文对应章节 |
+|---|---|---|
+| **火堆加选项** | 火堆是房间流程，选项列表可能是私有构造、可能带同步逻辑 | §3.1 / §4.4 |
+| **动态数值卡** | 卡牌模板是静态的（`CanonicalVars` 写在类里），但融合卡数值是运行时的 | §3.3 / §4.3 |
+| **存档往返** | 卡牌只存 ID + 升级位，自定义数值不挂存档就会读档变白板 | §3.4 / §4.8 |
+
+玩法数值、稀有度表、动画优先级都是简单部分。**先把这三个打通，再谈爽感。**
+
+---
+
+## 1. 环境与项目骨架
+
+### 1.1 前置
+
+| 工具 | 用途 |
+|---|---|
+| .NET SDK 10 | 编译（ModScaffold 的基准环境） |
+| ILSpy / dnSpy | 反编译 `sts2.dll` 确认 API |
+| Godot（可选） | 改 UI 场景时用；纯代码 mod 可以不装 |
+| Git | 版本管理 |
+
+游戏侧路径（MSBuild 属性）：
+
+```xml
+<PropertyGroup>
+  <Sts2Dir>D:\Steam\steamapps\common\Slay the Spire 2</Sts2Dir>
+  <Sts2DataDir>$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
+</PropertyGroup>
+```
+
+> `Sts2DataDir` 的确切子目录名以你机器上的实际结构为准，用资源管理器确认一次。
+
+### 1.2 csproj
+
+最省事的做法：直接用 [RitsuLibModTemplate](https://github.com/NothingFumo/RitsuLibModTemplate) 生成，然后删掉示例内容。手写的话核心是这几行：
+
+```xml
+<ItemGroup>
+  <Reference Include="sts2">
+    <HintPath>$(Sts2DataDir)\sts2.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <Reference Include="0Harmony">
+    <HintPath>$(Sts2DataDir)\0Harmony.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <PackageReference Include="STS2.RitsuLib" Version="*" />
+</ItemGroup>
+```
+
+`<Private>false</Private>` 不能省：这些 DLL 由游戏在运行时提供，复制进输出目录会导致版本冲突。
+
+### 1.3 mod 清单
+
+```json
+{
+  "id": "campfire_fusion",
+  "name": "Campfire Fusion",
+  "version": "0.1.0",
+  "author": "you",
+  "dependencies": [
+    { "id": "STS2-RitsuLib", "min_version": "0.2.27" }
+  ]
+}
+```
+
+- 文件名必须与 `id` 一致（`campfire_fusion.json`）。
+- `min_version` 按你实际依赖的 RitsuLib 版本填，不要拍脑袋写高。
+
+### 1.4 目录结构
+
+```
+CampfireFusion/
+├─ CampfireFusion.csproj
+├─ campfire_fusion.json                  # mod 清单
+├─ CampfireFusion/                       # Godot 资源根（res://campfire_fusion/）
+│  ├─ images/cards/fused_attack.png
+│  ├─ images/cards/fused_skill.png
+│  └─ localization/
+│     ├─ zhs/cards.json
+│     └─ eng/cards.json
+├─ Scripts/
+│  ├─ Entry.cs
+│  ├─ Config/FusionConfig.cs
+│  ├─ Logic/FusionMath.cs
+│  ├─ Logic/FusionRng.cs
+│  ├─ Logic/FusionKeywords.cs
+│  ├─ Cards/FusedCardBase.cs
+│  ├─ Cards/FusedAttackCost0.cs ... FusedAttackCost4.cs
+│  ├─ Cards/FusedSkillCost0.cs  ... FusedSkillCost4.cs
+│  ├─ RestSite/FusionRestSiteOption.cs
+│  ├─ RestSite/RestSitePatch.cs
+│  ├─ UI/FusionCardSelectScreen.cs
+│  ├─ UI/FusionRevealScreen.cs
+│  └─ State/FusionRunState.cs
+└─ README.md
+```
+
+### 1.5 入口
+
+```csharp
+using System.Reflection;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
+using STS2RitsuLib;
+using STS2RitsuLib.Interop;
+
+namespace CampfireFusion.Scripts;
+
+[ModInitializer(nameof(Init))]
+public static class Entry
+{
+    public const string ModId = "campfire_fusion";
+    public static readonly Logger Logger = RitsuLibFramework.CreateLogger(ModId);
+
+    public static void Init()
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        RitsuLibFramework.EnsureGodotScriptsRegistered(asm, Logger);
+        ModTypeDiscoveryHub.RegisterModAssembly(ModId, asm);   // 自动注册 [RegisterCard] 等
+        FusionConfig.Load();
+        Logger.Info("[Fusion] init ok");
+    }
+}
+```
+
+`ModTypeDiscoveryHub.RegisterModAssembly` 是自动注册的开关，漏了它所有 `[RegisterCard]` 都不生效——这是新手最常踩的第一个坑。
+
+---
+
+## 2. v0.2 规则摘要（开发时以此为准）
+
+| 规则 | 值 |
+|---|---|
+| 材料 | 2 张攻击/技能牌，费用 0-4，非 X 费 |
+| 禁止材料 | 能力牌、X 费、诅咒、状态、衍生牌、不可打出、**带"永恒"词条** |
+| 类型 | 攻+攻→攻击；防+防→技能；攻+防→**技能** |
+| 数值 | 纯叠加；群体 ×0.75 |
+| 费用 | `max(1, round_half_up((c1+c2)/2))`，双 0 费为 0 |
+| 命名 | `[卡名1]&[卡名2]`，按选择顺序 |
+| 动画 | 攻击卡动画优先；同类取其一（需落盘，保证读档不变） |
+| 次数 | 每幕 1 次，全局 3 次 |
+| 产出 | 滚 3 张选 1 张；三档稀有度 |
+| 锻造 | 融合卡不可锻造；双升级材料产出升级版 |
+
+---
+
+## 3. 技术验证清单（**开工第一件事**）
+
+每项都在半天内能验证完。**六项里任何一项 ❌，都会改变后续设计**，所以先做这个，别写业务代码。
+
+### 3.1 火堆选项注入
+
+**查什么**：ILSpy 打开 `sts2.dll`，搜 `RestSite` / `Campfire` / `RestSiteOption` / `NRestSiteRoom`。
+
+**要找的东西**：
+
+1. 火堆选项的模型类（大概率有 `IsEnabled` / `OnSelect` / `Icon` / `Title` 之类的成员）；
+2. 生成选项列表的方法（返回 `List<...>` 或逐个 `AddChild`；注意是异步还是同步）；
+3. 选项被点击后的回调签名（是否 `async Task`、是否带 `PlayerChoiceContext`）。
+
+**通过标准**：能用一个 Harmony Postfix 往列表里塞一个自定义项，点击后能在日志里打出一行字。
+
+**不通过时的降级**（按顺序）：
+
+- 前缀替换整个列表构造方法；
+- 直接改 UI 层：在火堆按钮容器里 `AddChild` 一个自绘按钮，自己接点击；
+- **最终降级**：把入口挪到顶栏按钮 / 地图界面，不占火堆（玩法不变，只是少一层仪式感，`FusionsPerAct` 照旧）。
+
+> 这一项失败概率不低，所以**不要**先写一套依赖"火堆选项"抽象的业务代码。
+
+### 3.2 卡牌动画字段
+
+**查什么**：搜字符串 `"attack"`、`"cast"`、`"Attack"`，看 `CardModel` 或出牌流程里谁决定播哪个动画。
+
+**要找的东西**：卡牌模型上表示动画名的**字段或虚属性**；以及出牌时把它传给角色动画播放器的调用点。
+
+**通过标准**：能让一张原本是"技能"的融合卡，打出时播放攻击动画。
+
+**不通过时的降级**：
+
+- 只保留"技能牌播 cast"的默认行为，"攻击优先"规则作废（视觉损失可接受）；
+- 或者在 `OnPlay` 里手动触发一次角色动画再执行效果（可能有动作重复的瑕疵）。
+
+> 这一项影响的是**观感**，不是玩法。别为了它卡住主流程。
+
+### 3.3 动态数值卡
+
+**核心问题**：`CanonicalVars` 是写死在类里的，融合卡的伤害/格挡是运行时算出来的，怎么办？
+
+**答案（社区教程已验证）**：`CanonicalVars` 是**实例属性**，可以在里面读实例级的可保存状态：
+
+```csharp
+protected override IEnumerable<DynamicVar> CanonicalVars => [
+    new DamageVar(FusedDamage[this], ValueProp.Move),   // FusedDamage 是 SavedAttachedState
+];
+```
+
+教程里 `SavedAttachedState<TestRelic, int>` 就是这么在 `CanonicalVars` 里用的，说明"实例属性读实例状态"这条路是通的。
+
+**还要验证的两件事**：
+
+1. 从**外部**读取一张牌的数值：`card.DynamicVars.Damage.BaseValue` 能不能拿到？（融合计算需要读材料数值）
+2. 多段攻击的段数存在哪个变量里（`Repeat` / `HitCount` / `Hits`？）——搜 `DynamicVars` 里带 "repeat" 的 key。
+
+**通过标准**：一张 `FusedCard` 实例能显示任意数值，且能读回材料的数值。
+
+**不通过时的降级**：把数值离散化成档位（比如 0-60 每 2 点一档），预生成有限个卡牌类。丑，但一定能跑。
+
+### 3.4 存档往返
+
+**验证方法**：
+
+1. 融合出一张 12 伤 / 1 费的卡；
+2. 保存退出；
+3. 重进游戏读档；
+4. 看卡面数值是否仍是 12。
+
+**通过标准**：数值、名称、稀有度框、动画选择全部还原。
+
+**不通过时的降级**：
+
+- 用 `RunSavedData` 另存一份"卡牌实例 → 融合数据"的映射，读档后按卡牌唯一 ID 回填；
+- 再不行：融合卡在存档时退化为"固定模板卡 + 描述文本"，牺牲精确还原。
+
+> `SavedAttachedState<T, V>` 是否支持自定义 class 作为 `V` 不确定。**本文建议只用 `int` / `string` 原始类型**，多开几个字段，绕开序列化风险。
+
+### 3.5 动态卡名
+
+**查什么**：`CardModel` 上取标题的成员（`Title` / `GetTitle()` / 本地化 key `{CardId}.title`），确认它是否 `virtual`。
+
+**通过标准**：卡面显示「打击&防御」。
+
+**不通过时的降级**：
+
+- 卡名统一叫「融合」，把材料名写进描述（可接受，但爽感打折）；
+- 或用 RitsuLib 的 SmartFormat 注册一个格式化器，在描述里拼名字。
+
+### 3.6 选牌 API
+
+**查什么**：搜 `CardSelect` / `SelectCard` / `ChooseCards`。目标是一个能 `await` 的选牌命令，返回 `List<CardModel>`。
+
+**通过标准**：一行 `await` 拿到玩家选的两张牌。
+
+**不通过时的降级**：自建 overlay 场景（约 +3 天工作量），这是本项目的最大 UI 成本。
+
+---
+
+## 4. 模块设计
+
+### 4.1 数据模型
+
+```csharp
+public enum FusionKind { AttackAttack, SkillSkill, Mixed }
+public enum FusionTier { Common, Uncommon, Rare }
+public enum FusedEffect { None = 0, B1, B2, B3, B4, B5, G1, G2, G3 }
+
+public sealed class FusionResult
+{
+    public int Damage;
+    public int Block;
+    public int Cost;
+    public int Hits = 1;
+    public bool IsAoe;
+    public FusionTier Tier;
+    public FusedEffect Effect;
+    public CardType Type;        // Attack / Skill
+    public string NameA = "";
+    public string NameB = "";
+    public bool Upgraded;
+    public string AnimId = "cast"; // "attack" / "cast" / 自定义
+}
+```
+
+### 4.2 融合计算器（纯函数，可单测）
+
+```csharp
+public static class FusionMath
+{
+    public static FusionResult Compute(CardModel a, CardModel b, FusionConfig cfg)
+    {
+        var (ka, kb) = (Classify(a), Classify(b));      // Attack / Skill
+        var kind = (ka, kb) switch
+        {
+            (CardType.Attack, CardType.Attack) => FusionKind.AttackAttack,
+            (CardType.Skill,  CardType.Skill)  => FusionKind.SkillSkill,
+            _ => FusionKind.Mixed,
+        };
+
+        int dmg   = DamageOf(a) + DamageOf(b);          // 技能牌伤害为 0，天然只取攻击牌
+        int block = BlockOf(a)  + BlockOf(b);
+        bool aoeD = IsAoe(a) || IsAoe(b);
+        bool aoeB = IsAoe(a) || IsAoe(b);
+
+        if (aoeD) dmg   = (int)(dmg   * cfg.AoeMul);
+        if (aoeB) block = (int)(block * cfg.AoeMul);
+
+        // 攻+防 时只取对应的一半，避免把技能牌的伤害/攻击牌的格挡算进去
+        if (kind == FusionKind.Mixed)
+        {
+            dmg   = ka == CardType.Attack ? DamageOf(a) : DamageOf(b);
+            block = ka == CardType.Skill  ? BlockOf(a)  : BlockOf(b);
+            if (aoeD) dmg   = (int)(dmg   * cfg.AoeMul);
+            if (aoeB) block = (int)(block * cfg.AoeMul);
+        }
+
+        int cost = CostOf(a) + CostOf(b);
+        cost = cost == 0 ? 0 : Math.Max(1, (int)Math.Round(cost / 2.0, MidpointRounding.AwayFromZero));
+
+        var type = kind == FusionKind.AttackAttack ? CardType.Attack : CardType.Skill;
+
+        return new FusionResult {
+            Damage = dmg, Block = block, Cost = cost, Type = type,
+            Hits = Math.Max(HitsOf(a), HitsOf(b)),
+            IsAoe = aoeD || aoeB,
+            NameA = TitleOf(a), NameB = TitleOf(b),
+            AnimId = PickAnim(a, b, type),     // 见 §4.7
+        };
+    }
+}
+```
+
+**注意**：材料数值一律取"当前值"（升级过就是升级后的），这样"一张升级"不打折。
+
+### 4.3 卡牌模型
+
+#### 为什么要按"类型 × 费用"拆类
+
+卡牌的 `CardType` 和 `energyCost` 是**构造函数参数**，不是运行时可写属性。所以：
+
+- 类型只有 2 种（攻击 / 技能）；
+- 费用只有 0-4 共 5 种；
+- → **10 个薄子类**，每个 3 行，用脚本生成都行。
+
+```csharp
+public abstract class FusedCardBase : ModCardTemplate
+{
+    protected FusedCardBase(int cost, CardType type)
+        : base(cost, type, CardRarity.Common, TargetType.AnyEnemy,
+               shouldShowInCardLibrary: false) { }
+
+    // —— 全部用原始类型存，避开自定义序列化的不确定性 ——
+    public static readonly SavedAttachedState<FusedCardBase, int> Dmg    = new("f_dmg",   _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, int> Blk    = new("f_blk",   _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, int> Hits   = new("f_hits",  _ => 1);
+    public static readonly SavedAttachedState<FusedCardBase, int> Tier   = new("f_tier",  _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, int> Effect = new("f_eff",   _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, int> Aoe    = new("f_aoe",   _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, int> Anim   = new("f_anim",  _ => 0);
+    public static readonly SavedAttachedState<FusedCardBase, string> Name = new("f_name", _ => "");
+    public static readonly SavedAttachedState<FusedCardBase, int> Upg    = new("f_upg",   _ => 0);
+
+    protected override IEnumerable<DynamicVar> CanonicalVars => [
+        new DamageVar(Dmg[this], ValueProp.Move),
+        new BlockVar(Blk[this],  ValueProp.Move),
+    ];
+
+    // 卡面按稀有度换框（AssetProfile 是实例属性，可以读状态）
+    public override CardAssetProfile AssetProfile => new(
+        PortraitPath: Tier[this] == 2
+            ? "res://campfire_fusion/images/cards/fused_gold.png"
+            : "res://campfire_fusion/images/cards/fused.png",
+        FramePath: FrameFor(Tier[this])
+    );
+
+    protected override async Task OnPlay(PlayerChoiceContext ctx, CardPlay play)
+    {
+        if (Dmg[this] > 0)
+            await DamageCmd.Attack(Dmg[this]).FromCard(this)
+                .Targeting(play.Target!).WithHitCount(Hits[this])   // ⚠ 名称待确认
+                .Execute(ctx);
+        if (Blk[this] > 0)
+            await CreatureCmd.GainBlock(Owner.Creature, Blk[this], ValueProp.Move, ctx); // ⚠ 签名待确认
+
+        switch ((FusedEffect)Effect[this])
+        {
+            case FusedEffect.G1: /* 数值翻倍在计算时已乘，这里不做事 */ break;
+            case FusedEffect.G2: await CardPileCmd.Draw(ctx, 3, Owner); break;
+            case FusedEffect.G3: await PlayerCmd.GainEnergy(1, Owner);  break; // ⚠ 名称待确认
+        }
+    }
+}
+
+[RegisterCard(typeof(TokenCardPool))]      // ⚠ 需要一个"不会出现在奖励里"的池
+public sealed class FusedSkillCost1 : FusedCardBase
+{
+    public FusedSkillCost1() : base(1, CardType.Skill) { }
+}
+```
+
+**关键决策：稀有度不进类名。** 若验证发现卡面还需要显示稀有度文字（而不只是换框），再按 3 档拆成 30 个类——用 T4 或脚本生成，不要手写。
+
+**注册池的坑**：融合卡绝不能进奖励池，否则玩家会在奖励里看到一堆白板"融合卡"。用 `shouldShowInCardLibrary: false` + 一个空掉率的自定义池，或确认 RitsuLib 是否支持"仅注册不进池"。这是必须验证的点，见 §3.3 附加项。
+
+### 4.4 火堆选项
+
+```csharp
+public sealed class FusionRestSiteOption   // ⚠ 基类名待确认
+{
+    public bool IsEnabled => FusionRunState.CanFuse(Owner);
+    public string TitleKey => "CAMPFIRE_FUSION.option.title";
+    public async Task OnSelect() => await FusionFlow.Run(Owner);
+}
+
+[HarmonyPatch(typeof(NRestSiteRoom), "CreateOptions")]   // ⚠ 方法名待确认
+internal static class RestSitePatch
+{
+    static void Postfix(NRestSiteRoom __instance, ref List<RestSiteOption> __result)
+    {
+        if (FusionRunState.CanFuse(__instance.Player))
+            __result.Add(new FusionRestSiteOption());
+    }
+}
+```
+
+要点：
+
+- **可用性判断要放在 `IsEnabled` 里**，别在构建时过滤——否则玩家看不到灰色按钮，也看不到"材料不足"的提示。
+- 次数状态必须来自 `RunSavedData`（§4.8），不能放静态字段，否则读档丢失。
+- 火堆相关的"不能休息/不能锻造"遗物，按 DESIGN.md 也一并禁用融合（保持语义）。
+
+### 4.5 卡名与描述
+
+**名字**：运行时拼 `NameA + "&" + NameB`，存进 `SavedAttachedState<string>`，渲染时读。
+
+**描述**：走 DynamicVar 模板，不要在代码里拼字符串：
+
+```json
+{
+  "CAMPFIRE_FUSION_CARD_FUSED_SKILL_COST1.title": "{FusedName}",
+  "CAMPFIRE_FUSION_CARD_FUSED_SKILL_COST1.description": "造成{Damage:diff()}点伤害。\n获得{Block:diff()}点格挡。{EffectText}"
+}
+```
+
+`{EffectText}` 这种"字符串型变量"用 RitsuLib 的 SmartFormat 注册（`[RegisterSmartFormat]` / `[RegisterSmartFormatSource]`）注入，**别用 `DynamicVar` 塞字符串**——`DynamicVar` 是数值类型。
+
+如果 SmartFormat 那条路走不通，退化为：每种效果写死一句完整描述模板（9 套），按 `Effect` 选 key。
+
+### 4.6 揭晓流程
+
+```csharp
+public static class FusionFlow
+{
+    public static async Task Run(Player player)
+    {
+        var picked = await FusionCardSelectScreen.PickTwo(player);   // §4.6 下方
+        if (picked is null) return;                                  // 取消，不扣次数
+
+        var results = FusionRng.RollThree(picked[0], picked[1]);     // §4.9
+        var chosen  = await FusionRevealScreen.Show(player, results);// 三选一
+
+        await FusionRunState.Consume(player);                        // 扣次数、写保底
+        await CardPileCmd.AddToDeck(player, BuildCard(chosen));      // ⚠ 接口待确认
+        FusionRunState.RemoveMaterials(player, picked);              // 移除两张材料
+    }
+}
+```
+
+顺序很重要：**先扣次数再发牌**。若发牌抛异常，次数已经扣了——这比"刷出无限张融合卡"安全。更好的做法是整段包在事务里，回滚次数。
+
+### 4.7 动画选择
+
+规则（v0.2）：
+
+1. 任一材料是攻击牌 → 用攻击牌的动画；两张都是攻击牌 → 二选一。
+2. 两张都是技能牌 → 技能牌动画，二选一。
+3. 同优先级"任意选一个"必须**确定性**：用融合 seed 取模，**不要把结果存成随机后再随机**。
+
+```csharp
+static string PickAnim(CardModel a, CardModel b, CardType resultType)
+{
+    var aa = AnimIdOf(a);   // ⚠ 从卡牌模型读，待确认
+    var ab = AnimIdOf(b);
+    bool aIsAtk = Classify(a) == CardType.Attack;
+    bool bIsAtk = Classify(b) == CardType.Attack;
+
+    if (aIsAtk && !bIsAtk) return aa;
+    if (bIsAtk && !aIsAtk) return ab;
+    return DeterministicPick(aa, ab);   // 同类型：按 seed 取模，结果可复现
+}
+```
+
+**必须落盘**：把选中的动画 id 存进 `Anim` 字段。否则读档后重新随机，同一张卡在不同存档里动作不一样。
+
+### 4.8 次数、保底与存档
+
+```csharp
+// 一局一份，随存档保存
+public sealed class FusionRunData
+{
+    public int FusionCountThisAct;
+    public int FusionCountTotal;
+    public int PityCounter;         // 连续未出金次数
+    public int LastFusedAct;
+}
+
+// 次数放 RunSavedData（RitsuLib 的局内数据），别放 static
+```
+
+保底公式：
+
+```
+goldChance = baseGoldByAct[act] + pityCounter * 0.12
+if (roll < goldChance) pityCounter = 0; else pityCounter++;
+```
+
+材料品质加成在 `RollOne` 里叠加，注意**上限裁剪**（蓝 +15%、金 +8%）。
+
+### 4.9 随机
+
+用 RitsuLib 提供的独立 RNG，不要 `new Random()`：
+
+```csharp
+var rng = RitsuLibFramework.GetModRunRng();   // 局内，随 seed 可复现
+```
+
+好处：同一 seed 同一操作结果一致，方便复现 bug；联机时 host 决定结果。
+
+**一次融合只取一个种子**：`seed = hash(runSeed, fusionIndex)`，然后用它派生 3 张结果 + 动画选择。不要在一次融合里反复调全局 RNG，否则中途插一个别的随机事件就会错位。
+
+---
+
+## 5. 代码骨架之外的三条硬规则
+
+1. **不要在 `OnPlay` 里 `new Random()`**，也不要用 `System.Random` 做任何影响玩法的决定。
+2. **不要把状态放 `static` 字段**。所有"这局还剩几次""保底计数"必须进 `RunSavedData`。
+3. **不要直接删材料牌**。先确认游戏删牌的 API（`CardPileCmd.Remove` 之类），并复用它内部的"是否可移除"判定——这样"永恒"词条、以及未来新加的限制会自动生效。
+
+> 第 3 条是省事关键：**与其自己判断"永恒"，不如问游戏"这张牌能不能移除"**。
+> 融合的语义就是移除两张牌，所以合法性判定直接复用游戏的移除判定即可。
+
+---
+
+## 6. 本地化
+
+```
+CampfireFusion/localization/zhs/cards.json
+CampfireFusion/localization/eng/cards.json
+```
+
+键名规则：`{MODID}_CARD_{类名大写snake}.title` / `.description`。
+
+需要准备的静态文本：
+
+| key | 中文 |
+|---|---|
+| `CAMPFIRE_FUSION.option.title` | 融合 |
+| `CAMPFIRE_FUSION.option.disabled` | 本幕已融合 / 材料不足 |
+| `CAMPFIRE_FUSION.select.title` | 选择两张牌投入火中 |
+| `CAMPFIRE_FUSION.preview` | 预计产出：{Type} · {Damage} 伤害 · {Block} 格挡 · {Cost} 费 |
+| `CAMPFIRE_FUSION.odds` | 白 {C}% / 蓝 {U}% / 金 {R}% |
+
+效果名（凶暴/涌流/炽焰）也走本地化，别硬编码中文。
+
+---
+
+## 7. 测试计划
+
+| 层级 | 方法 | 通过标准 |
+|---|---|---|
+| 单元 | `FusionMath` 纯函数，脱离游戏跑 | 20 组材料组合数值正确 |
+| 集成 | 控制台指令跳到火堆 + 固定 seed | 能融合、能选、能进牌组 |
+| 存档 | 融合 → 存 → 读 | 数值/名字/框/动画不变 |
+| 边界 | 1 张材料、全永恒、全 X 费、空牌组 | 按钮灰化且提示正确 |
+| 回归 | 与"禁止休息/禁止锻造"遗物 | 融合同样禁用 |
+| 平衡 | 固定 seed 跑 10 局 | 金卡出现率 ≈ 55-65% |
+
+**热重载**：用教程的"快速调试 & 热重载"流程，改数值不用重启游戏，否则调平衡会疯。
+
+---
+
+## 8. 排期
+
+| 阶段 | 内容 | 出口标准 | 估时 |
+|---|---|---|---|
+| **M0** | 环境 + Entry + 火堆多一个灰色按钮 | 日志能打出"点击" | 1-2 天 |
+| **M1** | 选 2 张 → 固定 12 伤 → 进牌组 → 存档往返 | 读档数值不丢 | 3-5 天 |
+| **M2** | 真实公式 + 类型/费用拆类 + 名称拼接 | 任意两张牌都能融 | 3-4 天 |
+| **M3** | 三档稀有度 + 三选一界面 + 概率显示 | 能稳定出金 | 3-5 天 |
+| **M4** | 动画优先级 + 音效 + 本地化 + 工坊发布 | 上架 | 3-5 天 |
+
+**M1 是分水岭**：如果 M1 的存档往返过不了，先解决它，不要继续做 M2。动态数值卡不能存档 = 整个玩法的地基是空的。
+
+---
+
+## 9. 风险与降级
+
+| 风险 | 概率 | 影响 | 降级方案 |
+|---|---|---|---|
+| 火堆选项加不进去 | 中 | 高 | 入口挪到顶栏/地图 |
+| 动态数值卡无法存档 | 中 | 高 | `RunSavedData` 旁路映射 |
+| 选牌 API 不可用 | 中 | 中 | 自建 overlay（+3 天） |
+| 卡名不可覆写 | 低 | 低 | 统一叫"融合"，材料名进描述 |
+| 动画字段不可控 | 中 | 低 | 放弃"攻击优先"，统一 cast |
+| 融合卡进了奖励池 | 中 | 中 | 换隐藏池 / 奖励过滤补丁 |
+
+---
+
+## 10. 参考资料
+
+- [RitsuLib 总览（教程）](https://tutorials.sts2modding.com/docs/04-ritsulib/)
+- [添加卡牌](https://tutorials.sts2modding.com/docs/04-ritsulib/04-01-add-card/)
+- [添加卡牌属性（关键词 / DynamicVar / tag）](https://tutorials.sts2modding.com/docs/04-ritsulib/04-04-card-properties/)
+- [数据保存（SavedAttachedState / RunSavedData / ModDataStore）](https://tutorials.sts2modding.com/docs/04-ritsulib/04-17-data-save/)
+- [角色动画](https://tutorials.sts2modding.com/docs/04-ritsulib/04-15-2-character-animation/)
+- [补丁系统](https://tutorials.sts2modding.com/docs/04-ritsulib/04-24-patch-system/)
+- [局内数据](https://tutorials.sts2modding.com/docs/04-ritsulib/04-22-3-in-run-data/)
+- [快速调试 & 热重载](https://tutorials.sts2modding.com/docs/04-ritsulib/07-quick-debug-and-hot-reload/)
+- [上传创意工坊](https://tutorials.sts2modding.com/docs/04-ritsulib/11-upload-workshop/)
+- [RitsuLib 源码](https://github.com/BAKAOLC/STS2-RitsuLib)
+- [ModScaffold（144 个 hook 点文档）](https://github.com/L4ntern0/SlaytheSpire2-ModScaffold)
+
+---
+
+## 附录：第一天任务清单
+
+1. 装好 .NET SDK 10 + ILSpy，把 `sts2.dll` 拖进 ILSpy。
+2. 用 RitsuLibModTemplate 生成空项目，跑通"能加载 + 日志"。
+3. 搜 `RestSite`，把选项类的成员抄到笔记里（这是 §3.1）。
+4. 搜 `"attack"` / `"cast"`，找到动画字段（这是 §3.2）。
+5. 写一个 3 行的 `FusedCost1` 卡，验证 `CanonicalVars` 读 `SavedAttachedState` 能生效（这是 §3.3）。
+
+五件事做完，这个 mod 能不能做、要花多久，你就心里有数了。**在完成第 5 步之前，不要写任何玩法逻辑。**
