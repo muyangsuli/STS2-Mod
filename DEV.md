@@ -44,6 +44,10 @@
   **关键**：读档路径是 `CardModel.FromSerializable` → `save.Props.Fill(card)` → `AfterDeserialized()`，
   必须在这个回调里把 `DynamicVars` 的 `BaseValue` 从 state 再刷一遍（见 `FusedCardBase.AfterDeserialized`），
   否则读档后一律变 0（同样是因为 DynamicVars 惰性初始化）。
+- **战斗内结算已通（游戏内实测，2026-12-10）**：进战斗后牌堆是 `CardScope.CloneCard` 出来的 clone，
+  `DynamicVarSet.Clone` 会带着 `BaseValue` 一起复制，所以手上那张「造成 12 点伤害」打出去就是 12（敌人 42 → 30），
+  日志为 `Player 1 playing card STS2_MOD_CARD_FUSED_ATTACK1`。
+  注意：用控制台 `card <ID>` 直接召唤出来的是**无状态**卡（没有挂 `SavedAttachedState`），显示 0 属正常，不要拿它判断存档是否成功。
 
 ## 0. 先看这一节：项目真正的三个难点
 
