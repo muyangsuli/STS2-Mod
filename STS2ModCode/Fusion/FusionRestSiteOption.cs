@@ -22,15 +22,20 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
 
     public override string OptionId => "FUSION";
 
-    /// <summary>牌组里至少要有两张可移除的牌才点亮按钮（否则显示灰色 + 提示）。</summary>
+    /// <summary>牌组里至少要有两张可移除的牌，且这个火堆还没用过融合。</summary>
     public override bool IsEnabled =>
-        Owner.Deck.Cards.Count(c => c.IsRemovable) >= 2;
+        !FusionUsage.UsedAt(Owner) && Owner.Deck.Cards.Count(c => c.IsRemovable) >= 2;
 
     public override RestSiteOptionAssetProfile AssetProfile =>
         new($"{Entry.ResPath}/images/ui/rest_site/option_fusion.png");
 
     public override async Task<bool> OnSelect()
     {
+        if (FusionUsage.UsedAt(Owner))
+        {
+            return false;
+        }
+
         CardSelectorPrefs prefs = new(new LocString("card_selection", "TO_FUSE"), 2)
         {
             Cancelable = true,
@@ -51,8 +56,11 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
         await CardPileCmd.RemoveFromDeck(picked);
         await CardPileCmd.Add(fused, PileType.Deck);
 
+        FusionUsage.MarkUsed(Owner);
+
         Entry.Logger.Info($"[Fusion] {picked[0].Id.Entry} + {picked[1].Id.Entry} -> {fused.Id.Entry} " +
-                          $"(dmg={result.Damage}, blk={result.Block}, cost={result.Cost})");
+                          $"(dmg={result.Damage}, blk={result.Block}, cost={result.Cost}, " +
+                          $"keywords=[{string.Join(",", result.Keywords)}])");
         return true;
     }
 }

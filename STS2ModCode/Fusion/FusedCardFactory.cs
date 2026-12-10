@@ -33,6 +33,9 @@ public static class FusedCardFactory
         {
             FusedCardBase.FusedDamage.Set(fused, result.Damage);
             FusedCardBase.FusedBlock.Set(fused, result.Block);
+            FusedCardBase.FusedMaterials.Set(fused, result.MaterialNames);
+            FusedCardBase.FusedKeywordMask.Set(fused, ToMask(result.Keywords));
+            fused.ApplyInheritedKeywords();
 
             // DynamicVars 是惰性初始化的：卡牌一创建就可能被读一次（卡面描述/图鉴），
             // 那时 state 还没挂上，拿到的会是 0。这里挂完 state 再把 BaseValue 覆盖成真实数值。
@@ -41,5 +44,19 @@ public static class FusedCardFactory
         }
 
         return card;
+    }
+
+    private static int ToMask(IReadOnlyList<CardKeyword> keywords)
+    {
+        int mask = 0;
+        foreach ((CardKeyword keyword, int bit) in FusedCardBase.KeywordBits)
+        {
+            if (keywords.Contains(keyword))
+            {
+                mask |= bit;
+            }
+        }
+
+        return mask;
     }
 }

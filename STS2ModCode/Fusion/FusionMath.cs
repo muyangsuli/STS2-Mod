@@ -5,18 +5,57 @@ namespace STS2Mod.Fusion;
 
 /// <summary>
 /// 融合计算器。纯函数：输入两张卡牌，输出融合卡的数值。
-/// 目前是第一版规则：伤害相加、格挡相加、费用取两者平均（进位）、有攻击牌就是攻击牌。
-/// 后续（M3）再加 tier / 效果 / 多段攻击。
+/// 规则（M4 版）：
+/// <list type="bullet">
+/// <item>伤害 = 两张牌的伤害之和；格挡 = 两张牌的格挡之和。</item>
+/// <item>费用 = 两张牌费用之和 - 1（融合省下 1 点能量），夹在 0..4；X 费按 3 费折算。</item>
+/// <item>类型：有攻击牌就是攻击牌，否则是技能牌。</item>
+/// <item>词条：只继承两张材料“共有”的结构词条（消耗 / 虚无 / 固有 / 保留），
+///       避免融合后突然多出玩家没预料到的限制。</item>
+/// </list>
 /// </summary>
 public static class FusionMath
 {
+    /// <summary>X 费材料在费用计算里的折算值（X 无法直接相加，取一个中间档位）。</summary>
+    public const int XCostFallback = 3;
+
+    /// <summary>可以被融合卡继承的结构词条（不包含 不可打出 / 永恒 / 狡诈 这类特殊词条）。</summary>
+    private static readonly CardKeyword[] InheritableKeywords =
+    [
+        CardKeyword.Exhaust,
+        CardKeyword.Ethereal,
+        CardKeyword.Innate,
+        CardKeyword.Retain,
+    ];
+
     /// <summary>读取一张牌的基础伤害（没有 Damage 变量就算 0）。</summary>
-    public static int DamageOf(CardModel card) =>
-        card.DynamicVars.TryGetValue("Damage", out var v) ? (int)v.BaseValue : 0;
+    public static int DamageOf(CardModel card)
+    {
+        int plain = Var(card, "Damage");
+        if (plain != 0)
+        {
+            return plain;
+        }
+
+        // 计算型伤害（灰烬打击这类 CalculatedDamage + CalculationBase）拿不到 Damage，
+        // 用 CalculationBase 近似，总比读出 0 强。
+        return Var(card, "CalculationBase");
+    }
 
     /// <summary>读取一张牌的基础格挡。</summary>
-    public static int BlockOf(CardModel card) =>
-        card.DynamicVars.TryGetValue("Block", out var v) ? (int)v.BaseValue : 0;
+    public static int BlockOf(CardModel card)
+    {
+        int plain = Var(card, "Block");
+        if (plain != 0)
+        {
+            return plain;
+        }
+
+        return Var(card, "CalculatedBlock") != 0 ? Var(card, "CalculationBase") : 0;
+    }
+
+    private static int Var(CardModel card, string name) =>
+        card.DynamicVars.TryGetValue(name, out var v) ? (int)v.BaseValue : 0;
 
     /// <summary>读取一张牌的基础费用（X 费返回 -1）。</summary>
     public static int CostOf(CardModel card) =>
@@ -29,13 +68,23 @@ public static class FusionMath
 
         int costA = CostOf(a);
         int costB = CostOf(b);
-        int cost = costA < 0 || costB < 0
-            ? 1
-            : Math.Clamp((int)MathF.Ceiling((costA + costB) / 2f), 0, 4);
+        int effectiveA = costA < 0 ? XCostFallback : costA;
+        int effectiveB = costB < 0 ? XCostFallback : costB;
+        int cost = Math.Clamp(effectiveA + effectiveB - 1, 0, 4);
 
         bool isAttack = a.Type == CardType.Attack || b.Type == CardType.Attack;
         CardType type = isAttack ? CardType.Attack : CardType.Skill;
 
-        return new FusionResult(damage, block, cost, type);
+        List<CardKeyword> keywords = InheritableKeywords
+            .Where(k => a.Keywords.Contains(k) && b.Keywords.Contains(k))
+            .ToList();
+
+        string materialNames = $"{DisplayName(a)}+{DisplayName(b)}";
+
+        return new FusionResult(damage, block, cost, type, keywords, materialNames);
     }
+
+    /// <summary>取材料牌不带升级后缀的显示名（用于融合卡的动态卡名）。</summary>
+    public static string DisplayName(CardModel card) =>
+        card.TitleLocString.GetFormattedText();
 }

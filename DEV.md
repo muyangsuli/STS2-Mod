@@ -48,6 +48,19 @@
   `DynamicVarSet.Clone` 会带着 `BaseValue` 一起复制，所以手上那张「造成 12 点伤害」打出去就是 12（敌人 42 → 30），
   日志为 `Player 1 playing card STS2_MOD_CARD_FUSED_ATTACK1`。
   注意：用控制台 `card <ID>` 直接召唤出来的是**无状态**卡（没有挂 `SavedAttachedState`），显示 0 属正常，不要拿它判断存档是否成功。
+- **M4 已通（游戏内实测，2026-12-10）**：
+  1. **费用公式**：`cost = clamp(费用A + 费用B - 1, 0, 4)`（融合省 1 费）；X 费按 3 折算（`FusionMath.XCostFallback`）。
+     实测 防御(1)+防御(1) → 1 费；祭品(0)+祭品(0) → 0 费。
+  2. **结构词条继承**：只保留两者**共有**、且属于 `Exhaust/Ethereal/Innate/Retain` 的词条，存成 `FusedKeywordMask`，
+     `AfterDeserialized` 里重新 `AddKeyword`。实测 祭品+祭品 → `keywords=[Exhaust]`，卡面显示「消耗」。
+     注意 `CardModel.CanonicalKeywords` 才是真词条；很多牌的「消耗」只是 `ExtraHoverTips`（灰烬打击就是这样），别拿它判断。
+  3. **每火堆限一次**：`FusionUsage` 用 RitsuLib run saved data（键 `fusion_state`，`FusionRunData.LastFusedFloor`）记录，
+     `IsEnabled` 与 `OnSelect` 双重校验。**补充**：选项一旦被使用，原版房间本身就进入已结算状态（读档回来也只显示「前进」），
+     所以这条规则在读档场景下天然成立；`FusionUsage` 是给「同层重复进火堆」（控制台/联机同步）兜底。
+  4. **卡名动态化**：override `CardModel.Title`，返回 `融合·A+B`，材料名取自 `TitleLocString` 的本地化文本并写进 `FusedMaterials`。
+     实测卡组里显示「融合·防御+防御」「融合·灰烬打击+灰烬打击」「融合·祭品+祭品」。
+  5. **计算型伤害兜底**：灰烬打击这类用 `CalculatedDamageVar` + `CalculationBaseVar` 的牌没有 `Damage` 变量，
+     直接读会得到 0 伤害；`FusionMath.DamageOf` 现在回退到 `CalculationBase`。实测 灰烬打击+灰烬打击 → `dmg=12`。
 
 ## 0. 先看这一节：项目真正的三个难点
 

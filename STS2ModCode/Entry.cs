@@ -33,6 +33,9 @@ public partial class Entry
         // 需要手写 Harmony patch 时保留；RitsuLib 的内容注册不依赖它。
         new Harmony(ModId).PatchAll(assembly);
 
+        // 火堆融合的「本局用过没有」要写进存档，槽位必须在开局前注册。
+        Fusion.FusionUsage.Initialize();
+
         Logger.Info($"{ModId} initialized.");
     }
 }

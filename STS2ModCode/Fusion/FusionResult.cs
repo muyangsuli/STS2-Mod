@@ -7,4 +7,6 @@ public sealed record FusionResult(
     int Damage,
     int Block,
     int Cost,
-    CardType Type);
+    CardType Type,
+    IReadOnlyList<CardKeyword> Keywords,
+    string MaterialNames);
