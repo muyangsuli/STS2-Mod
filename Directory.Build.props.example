@@ -1,0 +1,22 @@
+<Project>
+    <!--
+      Copy this file to "Directory.Build.props" in the same folder and edit the paths for YOUR machine.
+      Directory.Build.props is git-ignored on purpose: it contains machine-specific absolute paths.
+
+        Windows: C:/megadot/MegaDot_v4.5.1-stable_mono_win64.exe
+                 C:/Program Files/Godot/Godot_v4.5.1-stable_mono_win64.exe
+        Linux:   /usr/lib/megadot/MegaDot_v4.5.1-stable_mono_linux.x86_64
+        macOS:   /Users/user/Applications/Megadot.app/Contents/MacOS/Godot
+
+      GodotPath is only needed for "dotnet publish" (it exports the .pck).
+      Plain "dotnet build" works without it.
+    -->
+    <PropertyGroup>
+        <!-- MegaDot / Godot 4.5.1 mono executable used for export-pack when publishing -->
+        <GodotPath>C:/megadot/MegaDot_v4.5.1-stable_mono_win64.exe</GodotPath>
+
+        <!-- If Slay the Spire 2 is not discovered automatically (e.g. non-Steam install),
+             uncomment and point it at the game folder: -->
+        <!-- <Sts2Path>C:/Program Files (x86)/Steam/steamapps/common/Slay the Spire 2</Sts2Path> -->
+    </PropertyGroup>
+</Project>
