@@ -41,6 +41,26 @@ public abstract class FusedCardBase : ModCardTemplate
     public override CardAssetProfile AssetProfile => new(
         PortraitPath: $"{Entry.ResPath}/images/card_portraits/{(Type == CardType.Attack ? "fused_attack" : "fused_skill")}.png");
 
+    /// <summary>
+    /// 读档时机：<c>CardModel.FromSerializable</c> 会先把 <c>SavedProperties</c>（含我们的两个 int）填回实例，
+    /// 再调用这里。DynamicVars 早在这之前就按 0 建好了，所以必须在这里把 BaseValue 再刷一遍，
+    /// 否则读档后卡面显示「造成 0 点伤害」（实测踩过）。
+    /// </summary>
+    protected override void AfterDeserialized()
+    {
+        base.AfterDeserialized();
+
+        if (DynamicVars.TryGetValue(DamageVar.defaultName, out DynamicVar? damage))
+        {
+            damage.BaseValue = DamageValue;
+        }
+
+        if (DynamicVars.TryGetValue(BlockVar.defaultName, out DynamicVar? block))
+        {
+            block.BaseValue = BlockValue;
+        }
+    }
+
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         if (DamageValue > 0 && cardPlay.Target is { } target)

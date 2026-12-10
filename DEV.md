@@ -39,8 +39,11 @@
   2. 游戏运行时锁 `mods\STS2Mod\STS2Mod.dll`，改代码必须先关游戏；完整循环是「关游戏 → `dotnet publish` → Steam 启动 → 验证」。
   3. 验证卡牌最省事的办法是开发者控制台（`` ` `` 键）：`card <ID> Deck` 直接塞进牌组、`room RestSite` 直接跳到火堆、
      `win` 秒杀当前战斗。图鉴只列"已发现"的牌，**不能**用来判断卡有没有注册成功。
-- **待验证（M3 入口）**：存档往返。存档文件里已经能看到 `props.ints` 里的 `FusedCardBase_sts2mod_fused_damage=12`，
-  但还需要一次"重启游戏 → 继续游戏"确认卡面读回来还是 12（而不是 0）。
+- **存档往返已通（游戏内实测，2026-12-10）**：`SavedAttachedState` 的两个 int 会随存档写成
+  `props.ints: [{name:"FusedCardBase_sts2mod_fused_damage", value:12}]`；重启游戏 → 继续游戏后卡面仍是「造成 12 点伤害」。
+  **关键**：读档路径是 `CardModel.FromSerializable` → `save.Props.Fill(card)` → `AfterDeserialized()`，
+  必须在这个回调里把 `DynamicVars` 的 `BaseValue` 从 state 再刷一遍（见 `FusedCardBase.AfterDeserialized`），
+  否则读档后一律变 0（同样是因为 DynamicVars 惰性初始化）。
 
 ## 0. 先看这一节：项目真正的三个难点
 
