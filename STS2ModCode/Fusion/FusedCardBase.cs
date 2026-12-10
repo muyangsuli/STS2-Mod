@@ -2,7 +2,9 @@ using System;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.ValueProps;
 using STS2Mod.STS2ModCode;
@@ -30,6 +32,12 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>两张材料的显示名（用于动态卡名，形如「打击+防御」）。</summary>
     public static readonly SavedAttachedState<FusedCardBase, string> FusedMaterials = new("sts2mod_fused_materials");
 
+    /// <summary>稀有度档位（0 白 / 1 蓝 / 2 金），决定卡框与附加效果。</summary>
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedRarityValue = new("sts2mod_fused_rarity");
+
+    /// <summary>附加效果编号（见 <see cref="FusionEffect"/>）。</summary>
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedEffectValue = new("sts2mod_fused_effect");
+
     protected FusedCardBase(int cost, CardType type)
         : base(cost, type, CardRarity.Common, TargetType.AnyEnemy, false)
     {
@@ -42,12 +50,79 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>材料显示名，形如「打击+防御」；控制台直接召唤的无状态卡为空串。</summary>
     public string MaterialNames => FusedMaterials.GetValueOrDefault(this) ?? string.Empty;
 
+    /// <summary>稀有度档位；控制台召唤的无状态卡是白卡。</summary>
+    public FusionRarity RarityLevel => (FusionRarity)FusedRarityValue.GetValueOrDefault(this);
+
+    /// <summary>附加效果编号；无状态卡为 None。</summary>
+    public FusionEffect Effect => (FusionEffect)FusedEffectValue.GetValueOrDefault(this);
+
+    /// <summary>卡框颜色由 <see cref="CardModel.Rarity"/> 决定，覆写后金卡自动带金框。</summary>
+    public override CardRarity Rarity => RarityLevel switch
+    {
+        FusionRarity.Rare => CardRarity.Rare,
+        FusionRarity.Uncommon => CardRarity.Uncommon,
+        _ => CardRarity.Common,
+    };
+
     /// <summary>
-    /// 动态卡名：正常融合出来的卡显示「融合·打击+防御」；
+    /// 动态卡名：正常融合出来的卡显示「融合·打击+防御」，有附加效果时再补一段，如「·凶暴」；
     /// 没有材料信息时（图鉴里的原型卡 / 控制台召唤）回退到本地化表里的固定名。
     /// </summary>
-    public override string Title =>
-        MaterialNames.Length == 0 ? base.Title : $"融合·{MaterialNames}";
+    public override string Title
+    {
+        get
+        {
+            if (MaterialNames.Length == 0)
+            {
+                return base.Title;
+            }
+
+            string effectName = Effect == FusionEffect.None ? string.Empty : $"·{EffectName}";
+            return $"融合·{MaterialNames}{effectName}";
+        }
+    }
+
+    /// <summary>附加效果的本地化名；缺表时回退到枚举名。</summary>
+    public string EffectName
+    {
+        get
+        {
+            if (Effect == FusionEffect.None)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return new LocString("cards", FusionOdds.EffectNameKey(Effect)).GetFormattedText();
+            }
+            catch (Exception)
+            {
+                return Effect.ToString();
+            }
+        }
+    }
+
+    /// <summary>附加效果的描述行；缺表时给空串，卡面只显示基础描述。</summary>
+    public string EffectDescription
+    {
+        get
+        {
+            if (Effect == FusionEffect.None)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return new LocString("cards", FusionOdds.EffectDescriptionKey(Effect)).GetFormattedText();
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
+    }
 
     protected override IEnumerable<DynamicVar> CanonicalVars =>
     [
@@ -85,13 +160,15 @@ public abstract class FusedCardBase : ModCardTemplate
     public override CardAssetProfile AssetProfile => new(
         PortraitPath: $"{Entry.ResPath}/images/card_portraits/{(Type == CardType.Attack ? "fused_attack" : "fused_skill")}.png");
 
-    /// <summary>把这张卡的数值/词条/材料名复制到另一份实例（战斗里的 clone 用）。</summary>
+    /// <summary>把这张卡的数值/词条/材料名/稀有度复制到另一份实例（战斗里的 clone 用）。</summary>
     public void CopyStateTo(FusedCardBase target)
     {
         FusedDamage.Set(target, DamageValue);
         FusedBlock.Set(target, BlockValue);
         FusedKeywordMask.Set(target, FusedKeywordMask.GetValueOrDefault(this));
         FusedMaterials.Set(target, MaterialNames);
+        FusedRarityValue.Set(target, (int)RarityLevel);
+        FusedEffectValue.Set(target, (int)Effect);
         target.RefreshDynamicVars();
         target.ApplyInheritedKeywords();
     }
@@ -154,6 +231,53 @@ public abstract class FusedCardBase : ModCardTemplate
         if (block > 0)
         {
             await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay);
+        }
+
+        await TriggerEffect(choiceContext, cardPlay);
+    }
+
+    /// <summary>把附加效果那行文字塞进卡面描述（10 张融合卡的描述模板里带 {EffectText} 占位符）。</summary>
+    protected override void AddExtraArgsToDescription(LocString description)
+    {
+        base.AddExtraArgsToDescription(description);
+        description.Add("EffectText", EffectDescription);
+    }
+
+    /// <summary>执行附加效果。数值类（坚韧 / 凶暴）在落卡时已经乘进伤害与格挡，这里只处理触发类。</summary>
+    private async Task TriggerEffect(PlayerChoiceContext choiceContext, CardPlay cardPlay)
+    {
+        switch (Effect)
+        {
+            case FusionEffect.Insight:
+                await CardPileCmd.Draw(choiceContext, 1m, Owner);
+                break;
+
+            case FusionEffect.Bulwark:
+                await CreatureCmd.GainBlock(Owner.Creature, 3m, ValueProp.Move, cardPlay);
+                break;
+
+            case FusionEffect.Weaken when cardPlay.Target is { } weakTarget:
+                await PowerCmd.Apply<WeakPower>(choiceContext, weakTarget, 1m, Owner.Creature, this);
+                break;
+
+            case FusionEffect.Fury:
+                await PowerCmd.Apply<StrengthPower>(choiceContext, Owner.Creature, 1m, Owner.Creature, this);
+                break;
+
+            case FusionEffect.Torrent:
+                await CardPileCmd.Draw(choiceContext, 3m, Owner);
+                break;
+
+            case FusionEffect.Inferno:
+                await PlayerCmd.GainEnergy(1m, Owner);
+
+                // 炽焰：打一次就烧掉，等于一次性加速。
+                if (!Keywords.Contains(CardKeyword.Exhaust))
+                {
+                    AddKeyword(CardKeyword.Exhaust);
+                }
+
+                break;
         }
     }
 }

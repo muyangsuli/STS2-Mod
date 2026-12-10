@@ -9,4 +9,7 @@ public sealed record FusionResult(
     int Cost,
     CardType Type,
     IReadOnlyList<CardKeyword> Keywords,
-    string MaterialNames);
+    string MaterialNames,
+    FusionRarity Rarity = FusionRarity.Common,
+    FusionEffect Effect = FusionEffect.None,
+    int NextPity = 0);

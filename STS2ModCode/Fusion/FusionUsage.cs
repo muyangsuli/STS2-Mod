@@ -12,6 +12,9 @@ public sealed class FusionRunData
 {
     /// <summary>上一次融合发生在第几层（TotalFloor）；-1 表示还没融合过。</summary>
     public int LastFusedFloor { get; set; } = -1;
+
+    /// <summary>连续多少次融合没出金；出金清零。用于「下次金率 +12%」的保底。</summary>
+    public int GoldPity { get; set; }
 }
 
 /// <summary>
@@ -48,7 +51,7 @@ internal static class FusionUsage
         }
     }
 
-    public static void MarkUsed(Player player)
+    public static void MarkUsed(Player player, int nextPity)
     {
         try
         {
@@ -59,11 +62,30 @@ internal static class FusionUsage
                 return;
             }
 
-            _slot.Set(state, new FusionRunData { LastFusedFloor = player.RunState.TotalFloor });
+            _slot.Set(state, new FusionRunData
+            {
+                LastFusedFloor = player.RunState.TotalFloor,
+                GoldPity = Math.Max(nextPity, 0),
+            });
         }
         catch (Exception ex)
         {
             Entry.Logger.Warn($"[Fusion] write usage failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>当前保底计数（连续几次没出金）。读失败按 0 处理。</summary>
+    public static int PityOf(Player player)
+    {
+        try
+        {
+            RunState? state = Resolve(player);
+            return state != null && _slot != null ? _slot.Get(state).GoldPity : 0;
+        }
+        catch (Exception ex)
+        {
+            Entry.Logger.Warn($"[Fusion] read pity failed: {ex.GetType().Name}: {ex.Message}");
+            return 0;
         }
     }
 

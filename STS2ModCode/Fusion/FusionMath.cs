@@ -1,3 +1,4 @@
+using System;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Models;
 
@@ -63,6 +64,16 @@ public static class FusionMath
 
     public static FusionResult Compute(CardModel a, CardModel b)
     {
+        // 不传随机数时按「白卡」产出，方便单测与内部调用。
+        return Compute(a, b, 0, 0, Random.Shared);
+    }
+
+    /// <summary>
+    /// 带稀有度抽取的完整计算：先按公式算基础数值，再按幕数 / 材料品质 / 保底抽档位，
+    /// 最后把数值类效果（坚韧 ×1.35、凶暴 ×2）乘进伤害与格挡。
+    /// </summary>
+    public static FusionResult Compute(CardModel a, CardModel b, int actIndex, int pity, Random rng)
+    {
         int damage = DamageOf(a) + DamageOf(b);
         int block = BlockOf(a) + BlockOf(b);
 
@@ -81,7 +92,11 @@ public static class FusionMath
 
         string materialNames = $"{DisplayName(a)}+{DisplayName(b)}";
 
-        return new FusionResult(damage, block, cost, type, keywords, materialNames);
+        (FusionRarity rarity, int nextPity) = FusionOdds.Roll([a.Rarity, b.Rarity], actIndex, pity, rng);
+        FusionEffect effect = FusionOdds.PickEffect(rarity, rng);
+        (damage, block) = FusionOdds.ApplyNumericEffect(effect, damage, block);
+
+        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, effect, nextPity);
     }
 
     /// <summary>取材料牌不带升级后缀的显示名（用于融合卡的动态卡名）。</summary>

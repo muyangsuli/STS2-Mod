@@ -1,3 +1,4 @@
+using System;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -50,17 +51,23 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
             return false;
         }
 
-        FusionResult result = FusionMath.Compute(picked[0], picked[1]);
+        FusionResult result = FusionMath.Compute(
+            picked[0],
+            picked[1],
+            Owner.RunState.CurrentActIndex,
+            FusionUsage.PityOf(Owner),
+            Random.Shared);
         CardModel fused = FusedCardFactory.Create(Owner, result);
 
         await CardPileCmd.RemoveFromDeck(picked);
         await CardPileCmd.Add(fused, PileType.Deck);
 
-        FusionUsage.MarkUsed(Owner);
+        FusionUsage.MarkUsed(Owner, result.NextPity);
 
         Entry.Logger.Info($"[Fusion] {picked[0].Id.Entry} + {picked[1].Id.Entry} -> {fused.Id.Entry} " +
                           $"(dmg={result.Damage}, blk={result.Block}, cost={result.Cost}, " +
-                          $"keywords=[{string.Join(",", result.Keywords)}])");
+                          $"keywords=[{string.Join(",", result.Keywords)}], rarity={result.Rarity}, " +
+                          $"effect={result.Effect}, nextPity={result.NextPity})");
         return true;
     }
 }
