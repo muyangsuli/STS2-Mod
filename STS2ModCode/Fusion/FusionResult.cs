@@ -1,0 +1,10 @@
+using MegaCrit.Sts2.Core.Entities.Cards;
+
+namespace STS2Mod.Fusion;
+
+/// <summary>一次融合的计算结果（纯数据，不依赖 Godot / 游戏对象）。</summary>
+public sealed record FusionResult(
+    int Damage,
+    int Block,
+    int Cost,
+    CardType Type);

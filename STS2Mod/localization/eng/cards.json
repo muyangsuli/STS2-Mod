@@ -1,3 +1,37 @@
 {
-  
+  "STS2_MOD_CARD_FUSION_SPARK.title": "Fusion Spark",
+  "STS2_MOD_CARD_FUSION_SPARK.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSION_SPARK.smartDescription": "Deal {Damage:diff()} damage.",
+
+  "STS2_MOD_CARD_FUSED_ATTACK0.title": "Fused Ember",
+  "STS2_MOD_CARD_FUSED_ATTACK0.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK0.smartDescription": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK1.title": "Fused Spark",
+  "STS2_MOD_CARD_FUSED_ATTACK1.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK1.smartDescription": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK2.title": "Fused Flame",
+  "STS2_MOD_CARD_FUSED_ATTACK2.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK2.smartDescription": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK3.title": "Fused Blaze",
+  "STS2_MOD_CARD_FUSED_ATTACK3.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK3.smartDescription": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK4.title": "Fused Inferno",
+  "STS2_MOD_CARD_FUSED_ATTACK4.description": "Deal {Damage:diff()} damage.",
+  "STS2_MOD_CARD_FUSED_ATTACK4.smartDescription": "Deal {Damage:diff()} damage.",
+
+  "STS2_MOD_CARD_FUSED_SKILL0.title": "Fused Shell",
+  "STS2_MOD_CARD_FUSED_SKILL0.description": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL0.smartDescription": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL1.title": "Fused Shield",
+  "STS2_MOD_CARD_FUSED_SKILL1.description": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL1.smartDescription": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL2.title": "Fused Plate",
+  "STS2_MOD_CARD_FUSED_SKILL2.description": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL2.smartDescription": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL3.title": "Fused Bulwark",
+  "STS2_MOD_CARD_FUSED_SKILL3.description": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL3.smartDescription": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL4.title": "Fused Fortress",
+  "STS2_MOD_CARD_FUSED_SKILL4.description": "Gain {Block:diff()} Block.",
+  "STS2_MOD_CARD_FUSED_SKILL4.smartDescription": "Gain {Block:diff()} Block."
 }

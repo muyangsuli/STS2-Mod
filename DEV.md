@@ -24,7 +24,26 @@
 
 ---
 
+## 实现进度（2026-12-10）
+
+- **M1 已通**（游戏内实测）：一张可从控制台/战斗里打出的普通攻击牌 `融合火花`（`STS2_MOD_CARD_FUSION_SPARK`，1 费 6 伤害），
+  卡面图 + 双语本地化 + 出牌伤害验证通过。
+- **M2 已通**（游戏内实测）：
+  - 火堆多出第三个选项「融合」（`RestSiteGeneratePatch` Harmony postfix 往 `Hook.ModifyRestSiteOptions` 结果里加 `FusionRestSiteOption`）；
+  - 点开进入 2 张牌的选牌界面（`CardSelectCmd.FromDeckGeneric`，标题来自 `card_selection` 表 `TO_FUSE`）；
+  - 确认后 `FusionMath.Compute` 算出 伤害/格挡/费用/类型 → `FusedCardFactory` 选 `类型×费用` 的卡种并挂 `SavedAttachedState` → `CardPileCmd.RemoveFromDeck` 两张材料、`CardPileCmd.Add` 一张融合卡；
+  - 实测：防御+防御 → `融合护盾`（10 格挡、1 费、技能），火花+火花 → `融合火花`（12 伤害、1 费、攻击），卡面数值正确。
+- **踩过的坑（写下来省下一个人两小时）**：
+  1. `DynamicVars` 是**惰性初始化**的：卡牌刚创建时可能已被读一次（卡面/图鉴），那时 `SavedAttachedState` 还没挂上，
+     读到的值是 0。挂完 state 后必须再写一次 `DynamicVars.Damage.BaseValue` / `DynamicVars.Block.BaseValue`（见 `FusedCardFactory`）。
+  2. 游戏运行时锁 `mods\STS2Mod\STS2Mod.dll`，改代码必须先关游戏；完整循环是「关游戏 → `dotnet publish` → Steam 启动 → 验证」。
+  3. 验证卡牌最省事的办法是开发者控制台（`` ` `` 键）：`card <ID> Deck` 直接塞进牌组、`room RestSite` 直接跳到火堆、
+     `win` 秒杀当前战斗。图鉴只列"已发现"的牌，**不能**用来判断卡有没有注册成功。
+- **待验证（M3 入口）**：存档往返。存档文件里已经能看到 `props.ints` 里的 `FusedCardBase_sts2mod_fused_damage=12`，
+  但还需要一次"重启游戏 → 继续游戏"确认卡面读回来还是 12（而不是 0）。
+
 ## 0. 先看这一节：项目真正的三个难点
+
 
 很多人做这类 mod 会死在三个地方，而且都不是"玩法逻辑"：
 

@@ -1,0 +1,5 @@
+{
+  "OPTION_FUSION.name": "Fusion",
+  "OPTION_FUSION.description": "Choose two cards and fuse them into one.",
+  "OPTION_FUSION.descriptionDisabled": "You need at least two removable cards in your deck."
+}
