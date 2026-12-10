@@ -1,3 +1,4 @@
+using System;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -84,15 +85,20 @@ public abstract class FusedCardBase : ModCardTemplate
     public override CardAssetProfile AssetProfile => new(
         PortraitPath: $"{Entry.ResPath}/images/card_portraits/{(Type == CardType.Attack ? "fused_attack" : "fused_skill")}.png");
 
-    /// <summary>
-    /// 读档时机：<c>CardModel.FromSerializable</c> 会先把 <c>SavedProperties</c>（含我们的两个 int）填回实例，
-    /// 再调用这里。DynamicVars 早在这之前就按 0 建好了，所以必须在这里把 BaseValue 再刷一遍，
-    /// 否则读档后卡面显示「造成 0 点伤害」（实测踩过）。
-    /// </summary>
-    protected override void AfterDeserialized()
+    /// <summary>把这张卡的数值/词条/材料名复制到另一份实例（战斗里的 clone 用）。</summary>
+    public void CopyStateTo(FusedCardBase target)
     {
-        base.AfterDeserialized();
+        FusedDamage.Set(target, DamageValue);
+        FusedBlock.Set(target, BlockValue);
+        FusedKeywordMask.Set(target, FusedKeywordMask.GetValueOrDefault(this));
+        FusedMaterials.Set(target, MaterialNames);
+        target.RefreshDynamicVars();
+        target.ApplyInheritedKeywords();
+    }
 
+    /// <summary>按 state 重刷 DynamicVars（构造后、克隆后、读档后都要调）。</summary>
+    public void RefreshDynamicVars()
+    {
         if (DynamicVars.TryGetValue(DamageVar.defaultName, out DynamicVar? damage))
         {
             damage.BaseValue = DamageValue;
@@ -102,6 +108,17 @@ public abstract class FusedCardBase : ModCardTemplate
         {
             block.BaseValue = BlockValue;
         }
+    }
+
+    /// <summary>
+    /// 读档时机：<c>CardModel.FromSerializable</c> 会先把 <c>SavedProperties</c>（含我们的两个 int）填回实例，
+    /// 再调用这里。DynamicVars 早在这之前就按 0 建好了，所以必须在这里把 BaseValue 再刷一遍，
+    /// 否则读档后卡面显示「造成 0 点伤害」（实测踩过）。
+    /// </summary>
+    protected override void AfterDeserialized()
+    {
+        base.AfterDeserialized();
+        RefreshDynamicVars();
 
         // 词条是运行时挂上去的，读档后需要按掩码补回（AddKeyword 幂等）。
         ApplyInheritedKeywords();
@@ -109,15 +126,32 @@ public abstract class FusedCardBase : ModCardTemplate
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
-        if (DamageValue > 0 && cardPlay.Target is { } target)
+        // 进战斗后手上这张是 clone：DynamicVars 会被一起复制（卡面因此显示正确），
+        // 但 SavedAttachedState 不随 clone 走，直接读 DamageValue/BlockValue 会拿到 0。
+        // 所以结算以 DynamicVars 为准，state 只当兜底（读档时 AfterDeserialized 会把 state 刷进 DynamicVars）。
+        int damage = Math.Max(DamageValue, (int)DynamicVars.Damage.BaseValue);
+        int block = Math.Max(BlockValue, (int)DynamicVars.Block.BaseValue);
+
+        if (damage <= 0 && block <= 0)
         {
-            await DamageCmd.Attack(DamageValue)
+            // 旧版本（M2 早期）融合出来的卡没有数值：那时 DynamicVars 还没刷、state 写成了 0/0。
+            // 这种卡打出去什么也不会发生，日志里留一条，免得以为是"没伤害"的 bug。
+            Entry.Logger.Warn(
+                $"[Fusion] {Id.Entry} has no values (state/legacy card); playing it does nothing.");
+        }
+
+        Entry.Logger.Info(
+            $"[Fusion] play {Id.Entry}: damage={damage}, block={block}, hasTarget={cardPlay.Target != null}");
+
+        if (damage > 0 && cardPlay.Target is { } target)
+        {
+            await DamageCmd.Attack(damage)
                 .FromCard(this, cardPlay)
                 .Targeting(target)
                 .Execute(choiceContext);
         }
 
-        if (BlockValue > 0)
+        if (block > 0)
         {
             await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay);
         }

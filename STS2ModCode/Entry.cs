@@ -36,6 +36,19 @@ public partial class Entry
         // 火堆融合的「本局用过没有」要写进存档，槽位必须在开局前注册。
         Fusion.FusionUsage.Initialize();
 
+        // 战斗里的手牌是 clone：DynamicVars 会跟着复制（卡面数字正确），但 SavedAttachedState 不会，
+        // 所以打出去时读 state 会拿到 0，标题/词条也会掉。每次 AbstractModel.MutableClone 完成后补一份。
+        STS2RitsuLib.Models.ModelCloneRegistry.For(ModId).Register(
+            "fused_card_state",
+            static context =>
+            {
+                if (context.Prototype is Fusion.FusedCardBase source
+                    && context.ClonedModel is Fusion.FusedCardBase clone)
+                {
+                    source.CopyStateTo(clone);
+                }
+            });
+
         Logger.Info($"{ModId} initialized.");
     }
 }

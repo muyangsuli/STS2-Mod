@@ -39,15 +39,24 @@
   2. 游戏运行时锁 `mods\STS2Mod\STS2Mod.dll`，改代码必须先关游戏；完整循环是「关游戏 → `dotnet publish` → Steam 启动 → 验证」。
   3. 验证卡牌最省事的办法是开发者控制台（`` ` `` 键）：`card <ID> Deck` 直接塞进牌组、`room RestSite` 直接跳到火堆、
      `win` 秒杀当前战斗。图鉴只列"已发现"的牌，**不能**用来判断卡有没有注册成功。
+  4. **战斗里的 clone 不复制 `SavedAttachedState`**（2026-12-10 实测踩到）：牌库里明明是「融合·打击+打击 / 造成 12 点伤害」，
+     进战斗后手牌只剩「融合火花」，拖出去**零伤害**。原因是手牌实例来自 `CardScope.CloneCard`，
+     `DynamicVarSet.Clone` 会复制 `BaseValue`（所以卡面数字是对的），但 RitsuLib 的 `SavedAttachedState` 是另一本字典，不随 clone 走，
+     `OnPlay` 里读 `DamageValue` 就拿到 0。修法两层：
+     - 结算以 `DynamicVars` 为准：`Math.Max(DamageValue, DynamicVars.Damage.BaseValue)`，state 只当兜底；
+     - `Entry.Initialize` 注册 `ModelCloneRegistry.For(ModId).Register("fused_card_state", …)`，
+       clone 完成后用 `CopyStateTo` 复制 4 个 state 并重刷 `DynamicVars`/词条，标题与「消耗」才会跟着进战斗。
+     **教训**：`damage_dealt` 是整局累计，不能用来判断单次出牌；要看 `[Fusion] play … damage=…` 日志 + 敌人血量差。
 - **存档往返已通（游戏内实测，2026-12-10）**：`SavedAttachedState` 的两个 int 会随存档写成
   `props.ints: [{name:"FusedCardBase_sts2mod_fused_damage", value:12}]`；重启游戏 → 继续游戏后卡面仍是「造成 12 点伤害」。
   **关键**：读档路径是 `CardModel.FromSerializable` → `save.Props.Fill(card)` → `AfterDeserialized()`，
   必须在这个回调里把 `DynamicVars` 的 `BaseValue` 从 state 再刷一遍（见 `FusedCardBase.AfterDeserialized`），
   否则读档后一律变 0（同样是因为 DynamicVars 惰性初始化）。
 - **战斗内结算已通（游戏内实测，2026-12-10）**：进战斗后牌堆是 `CardScope.CloneCard` 出来的 clone，
-  `DynamicVarSet.Clone` 会带着 `BaseValue` 一起复制，所以手上那张「造成 12 点伤害」打出去就是 12（敌人 42 → 30），
-  日志为 `Player 1 playing card STS2_MOD_CARD_FUSED_ATTACK1`。
+  `DynamicVarSet.Clone` 会带着 `BaseValue` 一起复制，所以手上那张「造成 12 点伤害」打出去就是 12（敌人 52 → 40），
+  日志为 `[Fusion] play STS2_MOD_CARD_FUSED_ATTACK1: damage=12`。
   注意：用控制台 `card <ID>` 直接召唤出来的是**无状态**卡（没有挂 `SavedAttachedState`），显示 0 属正常，不要拿它判断存档是否成功。
+  clone 丢 state 的完整修复见上面「踩过的坑」第 4 条。
 - **M4 已通（游戏内实测，2026-12-10）**：
   1. **费用公式**：`cost = clamp(费用A + 费用B - 1, 0, 4)`（融合省 1 费）；X 费按 3 折算（`FusionMath.XCostFallback`）。
      实测 防御(1)+防御(1) → 1 费；祭品(0)+祭品(0) → 0 费。
