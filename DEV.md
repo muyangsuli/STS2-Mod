@@ -3,6 +3,20 @@
 - 配套设计文档：[DESIGN.md](DESIGN.md)（v0.2）
 - 目标：给出**能直接开工**的技术路线，而不是一份 API 大全
 - 基准环境：StS2 正式版（C# + Godot）、RitsuLib、Harmony、Steam 创意工坊已开放
+- 参考教程：[杀塔 2 Mod 制作教程 · RitsuLib](https://tutorials.sts2modding.com/docs/04-ritsulib/)
+
+## 本仓库环境（已跑通，以此为准）
+
+| 项 | 实际值 |
+|---|---|
+| 游戏 | v0.114.0，`D:\steam\steamapps\common\Slay the Spire 2` |
+| .NET SDK | **9.0.321**（工程 `TargetFramework` 为 `net9.0`） |
+| Godot | 4.5.1 mono，`F:\software\Godot_v4.5.1-stable_mono_win64\Godot_v4.5.1-stable_mono_win64\Godot_v4.5.1-stable_mono_win64.exe`（导出模板已装好） |
+| 运行时库 | 目标为 **RitsuLib**；当前仓库骨架由 Alchyr 模板生成、依赖 BaseLib v3.4.9（编译与 pck 导出均已跑通） |
+| 构建产物 | 自动复制到 `D:\steam\steamapps\common\Slay the Spire 2\mods\STS2Mod\` |
+
+> 现状与目标的差距只有一处：仓库现有工程是 **BaseLib** 版，本文示例是 **RitsuLib** 版。
+> 正式写融合 mod 前，先按 §1.2 把依赖切到 RitsuLib（官方迁移指引：教程「迁移 → BaseLib 至 RitsuLib」）。
 
 > **重要前提**：本文所有 `⚠` 标记的成员名，都是我按公开 API 风格写的**占位**，
 > 必须用 ILSpy 反编译 `sts2.dll` 确认后再写死。凡是没标 `⚠` 的写法，均来自社区教程中已公开的用法。
@@ -30,58 +44,73 @@
 
 | 工具 | 用途 |
 |---|---|
-| .NET SDK 10 | 编译（ModScaffold 的基准环境） |
+| .NET SDK **9.0** | 编译（本仓库工程 target `net9.0`，实测 9.0.321） |
 | ILSpy / dnSpy | 反编译 `sts2.dll` 确认 API |
-| Godot（可选） | 改 UI 场景时用；纯代码 mod 可以不装 |
+| Godot 4.5.1 mono（可选） | 改 UI 场景 / 导出 pck 时用；纯代码 mod 可以不装 |
 | Git | 版本管理 |
 
-游戏侧路径（MSBuild 属性）：
+游戏侧路径（MSBuild 属性）：仓库里 `Sts2PathDiscovery.props` 会从 Steam 注册表自动填 `Sts2Path` / `Sts2DataDir`，Steam 装在默认位置时**不用手写**；需要手动指定时写成：
 
 ```xml
 <PropertyGroup>
-  <Sts2Dir>D:\Steam\steamapps\common\Slay the Spire 2</Sts2Dir>
-  <Sts2DataDir>$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
+  <Sts2Path>D:\steam\steamapps\common\Slay the Spire 2</Sts2Path>
+  <Sts2DataDir>$(Sts2Path)\data_sts2_windows_x86_64</Sts2DataDir>
 </PropertyGroup>
 ```
 
-> `Sts2DataDir` 的确切子目录名以你机器上的实际结构为准，用资源管理器确认一次。
+> 社区教程里这套属性常写作 `Sts2Dir`，与本仓库的 `Sts2Path` 只是命名差异，用哪个取决于你工程的 props 文件。
+> `Sts2DataDir` 的确切子目录名以你机器上的实际结构为准（Win 为 `data_sts2_windows_x86_64`），用资源管理器确认一次。
 
 ### 1.2 csproj
 
-最省事的做法：直接用 [RitsuLibModTemplate](https://github.com/NothingFumo/RitsuLibModTemplate) 生成，然后删掉示例内容。手写的话核心是这几行：
+最省事的做法：直接用 [RitsuLibModTemplate](https://github.com/NothingFumo/RitsuLibModTemplate) 生成，然后删掉示例内容。
+
+**本仓库现状**：`STS2Mod.csproj` 由 Alchyr 模板生成，引用游戏 DLL 的那段已经就位（`$(Sts2DataDir)/sts2.dll`、`$(Sts2DataDir)/0Harmony.dll`，均带 `<Private>false</Private>`），只差把基础库从 BaseLib 换成 RitsuLib。改法就两步：
+
+1. 删掉 `<PackageReference Include="Alchyr.Sts2.BaseLib" Version="*" PrivateAssets="All"/>`
+2. 加上下面这段
 
 ```xml
+<PropertyGroup>
+  <!-- 自动把 RitsuLib 部署到游戏 mods 目录；按需修改 -->
+  <RitsuLibDeployDir>$(Sts2Path)/mods/STS2-RitsuLib/</RitsuLibDeployDir>
+</PropertyGroup>
+
 <ItemGroup>
-  <Reference Include="sts2">
-    <HintPath>$(Sts2DataDir)\sts2.dll</HintPath>
-    <Private>false</Private>
-  </Reference>
-  <Reference Include="0Harmony">
-    <HintPath>$(Sts2DataDir)\0Harmony.dll</HintPath>
-    <Private>false</Private>
-  </Reference>
   <PackageReference Include="STS2.RitsuLib" Version="*" />
 </ItemGroup>
 ```
 
-`<Private>false</Private>` 不能省：这些 DLL 由游戏在运行时提供，复制进输出目录会导致版本冲突。
+改完 `dotnet build` 一次，`.godot/mono/temp/obj/project.assets.json` 里能解析出 `STS2.RitsuLib` 即为成功。
+
+`<Private>false</Private>` 不能省：游戏 DLL 由运行时提供，复制进输出目录会导致版本冲突。
 
 ### 1.3 mod 清单
+
+游戏侧的 `ModManifest` 是**按字段读**的，缺字段等于没声明。完整形态（字段名以反编译 `MegaCrit.Sts2.Core.Modding.ModManifest` 为准）：
 
 ```json
 {
   "id": "campfire_fusion",
   "name": "Campfire Fusion",
-  "version": "0.1.0",
   "author": "you",
+  "description": "融合两张牌生成一张新牌",
+  "version": "0.1.0",
+  "min_game_version": "0.114.0",
+  "has_dll": true,
+  "has_pck": true,
   "dependencies": [
     { "id": "STS2-RitsuLib", "min_version": "0.2.27" }
-  ]
+  ],
+  "affects_gameplay": true
 }
 ```
 
+- **`has_dll` / `has_pck` 必须显式写 `true`**，否则管理器根本不会去加载程序集或资源包，表现是“mod 列表里有、但什么都没发生”。
 - 文件名必须与 `id` 一致（`campfire_fusion.json`）。
+- `min_game_version` 高于对方游戏版本时游戏会**直接拒绝加载**；本仓库现有 `STS2Mod.json` 写的是 `0.107.0`，对 v0.114.0 安全。
 - `min_version` 按你实际依赖的 RitsuLib 版本填，不要拍脑袋写高。
+- `affects_gameplay: true` 会让游戏把该 mod 计入“已装 mod”，存档会带 mod 标记——调试期建议保持 `true`，与线上一致。
 
 ### 1.4 目录结构
 
@@ -124,7 +153,7 @@ using STS2RitsuLib.Interop;
 namespace CampfireFusion.Scripts;
 
 [ModInitializer(nameof(Init))]
-public static class Entry
+public class Entry
 {
     public const string ModId = "campfire_fusion";
     public static readonly Logger Logger = RitsuLibFramework.CreateLogger(ModId);
@@ -630,7 +659,7 @@ CampfireFusion/localization/eng/cards.json
 
 ## 附录：第一天任务清单
 
-1. 装好 .NET SDK 10 + ILSpy，把 `sts2.dll` 拖进 ILSpy。
+1. 装好 .NET SDK 9.0 + ILSpy，把 `sts2.dll` 拖进 ILSpy。
 2. 用 RitsuLibModTemplate 生成空项目，跑通"能加载 + 日志"。
 3. 搜 `RestSite`，把选项类的成员抄到笔记里（这是 §3.1）。
 4. 搜 `"attack"` / `"cast"`，找到动画字段（这是 §3.2）。
