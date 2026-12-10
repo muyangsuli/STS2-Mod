@@ -12,11 +12,11 @@
 | 游戏 | v0.114.0，`D:\steam\steamapps\common\Slay the Spire 2` |
 | .NET SDK | **9.0.321**（工程 `TargetFramework` 为 `net9.0`） |
 | Godot | 4.5.1 mono，`F:\software\Godot_v4.5.1-stable_mono_win64\Godot_v4.5.1-stable_mono_win64\Godot_v4.5.1-stable_mono_win64.exe`（导出模板已装好） |
-| 运行时库 | 目标为 **RitsuLib**；当前仓库骨架由 Alchyr 模板生成、依赖 BaseLib v3.4.9（编译与 pck 导出均已跑通） |
+| 运行时库 | **RitsuLib 0.6.18**（已切换完成；NuGet 包在构建时自动部署到 `mods\STS2-RitsuLib\`，该版本 `min_game_version` 正好是 0.114.0） |
 | 构建产物 | 自动复制到 `D:\steam\steamapps\common\Slay the Spire 2\mods\STS2Mod\` |
 
-> 现状与目标的差距只有一处：仓库现有工程是 **BaseLib** 版，本文示例是 **RitsuLib** 版。
-> 正式写融合 mod 前，先按 §1.2 把依赖切到 RitsuLib（官方迁移指引：教程「迁移 → BaseLib 至 RitsuLib」）。
+> 工程骨架由 Alchyr 模板生成（保留其 `.csproj` 结构、`Sts2PathDiscovery.props`、pck 导出流程），
+> 基础库已从 BaseLib 换成 RitsuLib；§1.2 保留迁移步骤，供之后遇到 BaseLib 工程时参考。
 
 > **重要前提**：本文所有 `⚠` 标记的成员名，都是我按公开 API 风格写的**占位**，
 > 必须用 ILSpy 反编译 `sts2.dll` 确认后再写死。凡是没标 `⚠` 的写法，均来自社区教程中已公开的用法。
@@ -65,23 +65,22 @@
 
 最省事的做法：直接用 [RitsuLibModTemplate](https://github.com/NothingFumo/RitsuLibModTemplate) 生成，然后删掉示例内容。
 
-**本仓库现状**：`STS2Mod.csproj` 由 Alchyr 模板生成，引用游戏 DLL 的那段已经就位（`$(Sts2DataDir)/sts2.dll`、`$(Sts2DataDir)/0Harmony.dll`，均带 `<Private>false</Private>`），只差把基础库从 BaseLib 换成 RitsuLib。改法就两步：
-
-1. 删掉 `<PackageReference Include="Alchyr.Sts2.BaseLib" Version="*" PrivateAssets="All"/>`
-2. 加上下面这段
+**本仓库已完成切换**：`STS2Mod.csproj` 里已没有 `Alchyr.Sts2.BaseLib` / `Alchyr.Sts2.ModAnalyzers`，换成：
 
 ```xml
-<PropertyGroup>
-  <!-- 自动把 RitsuLib 部署到游戏 mods 目录；按需修改 -->
-  <RitsuLibDeployDir>$(Sts2Path)/mods/STS2-RitsuLib/</RitsuLibDeployDir>
-</PropertyGroup>
-
-<ItemGroup>
-  <PackageReference Include="STS2.RitsuLib" Version="*" />
-</ItemGroup>
+<PackageReference Include="STS2.RitsuLib" Version="*" GeneratePathProperty="true"/>
 ```
 
-改完 `dotnet build` 一次，`.godot/mono/temp/obj/project.assets.json` 里能解析出 `STS2.RitsuLib` 即为成功。
+并在 `PropertyGroup` 里保留默认部署目录（`Sts2Path` 由 `Sts2PathDiscovery.props` 自动解析）：
+
+```xml
+<RitsuLibDeployDir Condition="'$(RitsuLibDeployDir)' == ''">$(Sts2Path)/mods/STS2-RitsuLib/</RitsuLibDeployDir>
+```
+
+验证方式：`dotnet build` 之后 `mods\STS2-RitsuLib\` 里出现 `STS2-RitsuLib.dll` + `mod_manifest.json`（实测 0.6.18）；入口类已改为 RitsuLib 的两段式初始化，见 §1.5。
+
+> 若要从头新建：用 [RitsuLibModTemplate](https://github.com/NothingFumo/RitsuLibModTemplate) 生成，然后删掉示例内容。
+> 若手里已有 BaseLib 工程：删掉 `Alchyr.Sts2.BaseLib` / `Alchyr.Sts2.ModAnalyzers` 两个 PackageReference，加上上面的 `STS2.RitsuLib` 与 `RitsuLibDeployDir`，再把清单依赖改成 `STS2-RitsuLib` 即可。
 
 `<Private>false</Private>` 不能省：游戏 DLL 由运行时提供，复制进输出目录会导致版本冲突。
 
@@ -145,6 +144,7 @@ CampfireFusion/
 
 ```csharp
 using System.Reflection;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using STS2RitsuLib;
@@ -156,20 +156,21 @@ namespace CampfireFusion.Scripts;
 public class Entry
 {
     public const string ModId = "campfire_fusion";
-    public static readonly Logger Logger = RitsuLibFramework.CreateLogger(ModId);
+    public static Logger Logger { get; } = new(ModId, LogType.Generic);
 
     public static void Init()
     {
         var asm = Assembly.GetExecutingAssembly();
         RitsuLibFramework.EnsureGodotScriptsRegistered(asm, Logger);
         ModTypeDiscoveryHub.RegisterModAssembly(ModId, asm);   // 自动注册 [RegisterCard] 等
+        new Harmony(ModId).PatchAll(asm);                      // 手写 patch 时用；内容注册不依赖它
         FusionConfig.Load();
         Logger.Info("[Fusion] init ok");
     }
 }
 ```
 
-`ModTypeDiscoveryHub.RegisterModAssembly` 是自动注册的开关，漏了它所有 `[RegisterCard]` 都不生效——这是新手最常踩的第一个坑。
+`ModTypeDiscoveryHub.RegisterModAssembly` 是自动注册的开关，漏了它所有 `[RegisterCard]` 都不生效——这是新手最常踩的第一个坑。本仓库的 `STS2ModCode/Entry.cs` 就是这个结构（`ModId = "STS2Mod"`）。
 
 ---
 
