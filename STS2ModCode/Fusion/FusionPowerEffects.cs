@@ -60,6 +60,39 @@ public readonly record struct FusionPowerEffects(int Vulnerable, int Weak, int S
         return new FusionPowerEffects(vulnerable, weak, strength, dexterity);
     }
 
+    /// <summary>
+    /// 从"材料名"反查效果：老存档（本功能上线前融合的卡）没有效果位，
+    /// 这里按卡牌标题在 <see cref="ModelDb.AllCards"/> 里找回材料，再算一遍。
+    /// </summary>
+    public static FusionPowerEffects OfMaterials(string materials)
+    {
+        if (string.IsNullOrWhiteSpace(materials))
+        {
+            return None;
+        }
+
+        FusionPowerEffects total = None;
+
+        foreach (string rawName in materials.Split('+'))
+        {
+            string name = rawName.Trim();
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            CardModel? card = ModelDb.AllCards.FirstOrDefault(candidate =>
+                string.Equals(candidate.Title, name, StringComparison.Ordinal));
+
+            if (card is not null)
+            {
+                total += Of(card);
+            }
+        }
+
+        return total;
+    }
+
     /// <summary>描述行：按「己方在前、敌方在后」拼成一段，交给 <c>{EffectLine}</c> 占位符。</summary>
     public string ToDescriptionLine()
     {

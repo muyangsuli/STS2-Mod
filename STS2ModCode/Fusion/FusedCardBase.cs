@@ -80,13 +80,30 @@ public abstract class FusedCardBase : ModCardTemplate
     }
 
     /// <summary>把这张卡当前的 state 读成一份运行时数据。</summary>
-    public FusionMetaData ReadMeta() => new(
-        FusedDamage.GetValueOrDefault(this),
-        FusedBlock.GetValueOrDefault(this),
-        FusedKeywordMask.GetValueOrDefault(this),
-        FusedMaterials.GetValueOrDefault(this) ?? string.Empty,
-        FusedRarityValue.GetValueOrDefault(this),
-        FusionPowerEffects.Unpack(FusedEffectValue.GetValueOrDefault(this)));
+    public FusionMetaData ReadMeta()
+    {
+        string materials = FusedMaterials.GetValueOrDefault(this) ?? string.Empty;
+        FusionPowerEffects effects = FusionPowerEffects.Unpack(FusedEffectValue.GetValueOrDefault(this));
+
+        // 老存档（效果继承上线前融合的卡）效果位是 0：按材料名找回材料卡，补算一次并写回，
+        // 这样"挑衅+防御"这类旧卡不用重新融合就能拿到易伤。
+        if (effects.IsEmpty && materials.Length > 0)
+        {
+            effects = FusionPowerEffects.OfMaterials(materials);
+            if (!effects.IsEmpty)
+            {
+                FusedEffectValue.Set(this, effects.Pack());
+            }
+        }
+
+        return new FusionMetaData(
+            FusedDamage.GetValueOrDefault(this),
+            FusedBlock.GetValueOrDefault(this),
+            FusedKeywordMask.GetValueOrDefault(this),
+            materials,
+            FusedRarityValue.GetValueOrDefault(this),
+            effects);
+    }
 
     protected FusedCardBase(int cost, CardType type)
         : base(cost, type, CardRarity.Common, TargetType.Self, false)
