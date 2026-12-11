@@ -1,5 +1,5 @@
 {
   "OPTION_FUSION.name": "Fusion",
-  "OPTION_FUSION.description": "Choose two cards and fuse them into a new one. Once per rest site.",
+  "OPTION_FUSION.description": "Choose two cards and fuse them into a new one. Once per rest site. Vulnerable/Weak/Strength/Dexterity/draw/energy are inherited; other effects are not.",
   "OPTION_FUSION.descriptionDisabled": "You need at least two removable cards, and fusion can only be used once per rest site."
 }

@@ -38,5 +38,7 @@
   "STS2_MOD_FUSION_GAIN_STRENGTH": "获得 {Count} 点力量。",
   "STS2_MOD_FUSION_GAIN_DEXTERITY": "获得 {Count} 点敏捷。",
   "STS2_MOD_FUSION_APPLY_VULNERABLE": "给予 {Count} 层易伤。",
-  "STS2_MOD_FUSION_APPLY_WEAK": "给予 {Count} 层虚弱。"
+  "STS2_MOD_FUSION_APPLY_WEAK": "给予 {Count} 层虚弱。",
+  "STS2_MOD_FUSION_DRAW": "抽 {Count} 张牌。",
+  "STS2_MOD_FUSION_GAIN_ENERGY": "获得 {Count} 点能量。"
 }

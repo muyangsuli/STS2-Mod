@@ -38,5 +38,7 @@
   "STS2_MOD_FUSION_GAIN_STRENGTH": "Gain {Count} Strength.",
   "STS2_MOD_FUSION_GAIN_DEXTERITY": "Gain {Count} Dexterity.",
   "STS2_MOD_FUSION_APPLY_VULNERABLE": "Apply {Count} Vulnerable.",
-  "STS2_MOD_FUSION_APPLY_WEAK": "Apply {Count} Weak."
+  "STS2_MOD_FUSION_APPLY_WEAK": "Apply {Count} Weak.",
+  "STS2_MOD_FUSION_DRAW": "Draw {Count} cards.",
+  "STS2_MOD_FUSION_GAIN_ENERGY": "Gain {Count} Energy."
 }

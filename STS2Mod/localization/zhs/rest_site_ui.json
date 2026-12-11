@@ -1,5 +1,5 @@
 {
   "OPTION_FUSION.name": "融合",
-  "OPTION_FUSION.description": "选择两张牌，把它们融合成一张新牌。每个火堆限一次。",
+  "OPTION_FUSION.description": "选择两张牌，把它们融合成一张新牌。每个火堆限一次。易伤/虚弱/力量/敏捷/抽牌/能量会继承，其它特殊效果不继承。",
   "OPTION_FUSION.descriptionDisabled": "牌组里至少要有两张可移除的牌，且每个火堆只能融合一次。"
 }

@@ -55,7 +55,7 @@ public abstract class FusedCardBase : ModCardTemplate
         int KeywordMask,
         string Materials,
         int Rarity,
-        FusionPowerEffects Effects = default);
+        FusionEffects Effects = default);
 
     /// <summary>
     /// 融合数据挂在实例字段上：引擎的 MutableClone 走的是 MemberwiseClone（浅拷贝），
@@ -83,13 +83,13 @@ public abstract class FusedCardBase : ModCardTemplate
     public FusionMetaData ReadMeta()
     {
         string materials = FusedMaterials.GetValueOrDefault(this) ?? string.Empty;
-        FusionPowerEffects effects = FusionPowerEffects.Unpack(FusedEffectValue.GetValueOrDefault(this));
+        FusionEffects effects = FusionEffects.Unpack(FusedEffectValue.GetValueOrDefault(this));
 
         // 老存档（效果继承上线前融合的卡）效果位是 0：按材料名找回材料卡，补算一次并写回，
         // 这样"挑衅+防御"这类旧卡不用重新融合就能拿到易伤。
         if (effects.IsEmpty && materials.Length > 0)
         {
-            effects = FusionPowerEffects.OfMaterials(materials);
+            effects = FusionEffects.OfMaterials(materials);
             if (!effects.IsEmpty)
             {
                 FusedEffectValue.Set(this, effects.Pack());
@@ -133,7 +133,7 @@ public abstract class FusedCardBase : ModCardTemplate
 
     public int BlockValue => CurrentMeta.Block;
 
-    public FusionPowerEffects EffectsValue => CurrentMeta.Effects;
+    public FusionEffects EffectsValue => CurrentMeta.Effects;
 
     /// <summary>材料显示名，形如「打击+防御」；控制台直接召唤的无状态卡为空串。</summary>
     public string MaterialNames => CurrentMeta.Materials;
@@ -307,15 +307,25 @@ public abstract class FusedCardBase : ModCardTemplate
         }
 
         // 状态类效果：从材料继承（易伤/虚弱 打给目标，力量/敏捷 加给自己）。
-        FusionPowerEffects effects = EffectsValue;
+        FusionEffects effects = EffectsValue;
         if (!effects.IsEmpty)
         {
             Entry.Logger.Info($"[Fusion] effects {Id.Entry}: vuln={effects.Vulnerable}, weak={effects.Weak}, " +
-                              $"str={effects.Strength}, dex={effects.Dexterity}");
+                              $"str={effects.Strength}, dex={effects.Dexterity}, draw={effects.Draw}, energy={effects.Energy}");
 
             if (effects.Strength > 0)
             {
                 await PowerCmd.Apply<StrengthPower>(choiceContext, Owner.Creature, effects.Strength, Owner.Creature, this);
+            }
+
+            if (effects.Draw > 0)
+            {
+                await CardPileCmd.Draw(choiceContext, effects.Draw, Owner);
+            }
+
+            if (effects.Energy > 0)
+            {
+                await PlayerCmd.GainEnergy(effects.Energy, Owner);
             }
 
             if (effects.Dexterity > 0)

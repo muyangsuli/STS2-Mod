@@ -14,4 +14,4 @@ public sealed record FusionResult(
     FusionEnchant Enchant = FusionEnchant.None,
     int NextPity = 0,
     TargetType Target = TargetType.Self,
-    FusionPowerEffects Effects = default);
+    FusionEffects Effects = default);
