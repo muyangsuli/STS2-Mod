@@ -11,5 +11,5 @@ public sealed record FusionResult(
     IReadOnlyList<CardKeyword> Keywords,
     string MaterialNames,
     FusionRarity Rarity = FusionRarity.Common,
-    FusionEffect Effect = FusionEffect.None,
+    FusionEnchant Enchant = FusionEnchant.None,
     int NextPity = 0);

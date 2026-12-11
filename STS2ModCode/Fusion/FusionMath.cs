@@ -69,8 +69,8 @@ public static class FusionMath
     }
 
     /// <summary>
-    /// 带稀有度抽取的完整计算：先按公式算基础数值，再按幕数 / 材料品质 / 保底抽档位，
-    /// 最后把数值类效果（坚韧 ×1.35、凶暴 ×2）乘进伤害与格挡。
+    /// 带稀有度抽取的完整计算：先按公式算基础数值，再按幕数 / 材料品质 / 保底抽档位。
+    /// 附魔不在这里挑，交给 <see cref="FusionEnchantments.Apply"/> 在落卡时挂到原版附魔系统上。
     /// </summary>
     public static FusionResult Compute(CardModel a, CardModel b, int actIndex, int pity, Random rng)
     {
@@ -93,17 +93,15 @@ public static class FusionMath
         string materialNames = $"{DisplayName(a)}+{DisplayName(b)}";
 
         (FusionRarity rarity, int nextPity) = FusionOdds.Roll([a.Rarity, b.Rarity], actIndex, pity, rng);
-        FusionEffect effect = FusionOdds.PickEffect(rarity, rng);
+        FusionEnchant enchant = FusionEnchant.None;
 
         if (FusionOdds.ReadDebugOverride() is { } forced)
         {
             rarity = forced.Rarity;
-            effect = forced.Effect;
+            enchant = forced.Enchant;
         }
 
-        (damage, block) = FusionOdds.ApplyNumericEffect(effect, damage, block);
-
-        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, effect, nextPity);
+        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity);
     }
 
     /// <summary>取材料牌不带升级后缀的显示名（用于融合卡的动态卡名）。</summary>

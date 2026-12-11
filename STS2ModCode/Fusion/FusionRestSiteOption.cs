@@ -57,7 +57,7 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
             Owner.RunState.CurrentActIndex,
             FusionUsage.PityOf(Owner),
             Random.Shared);
-        CardModel fused = FusedCardFactory.Create(Owner, result);
+        CardModel fused = FusedCardFactory.Create(Owner, result, Random.Shared);
 
         await CardPileCmd.RemoveFromDeck(picked);
         await CardPileCmd.Add(fused, PileType.Deck);
@@ -67,7 +67,7 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
         Entry.Logger.Info($"[Fusion] {picked[0].Id.Entry} + {picked[1].Id.Entry} -> {fused.Id.Entry} " +
                           $"(dmg={result.Damage}, blk={result.Block}, cost={result.Cost}, " +
                           $"keywords=[{string.Join(",", result.Keywords)}], rarity={result.Rarity}, " +
-                          $"effect={result.Effect}, nextPity={result.NextPity})");
+                          $"enchant={result.Enchant}, nextPity={result.NextPity})");
         return true;
     }
 }

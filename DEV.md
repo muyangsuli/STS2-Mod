@@ -74,22 +74,27 @@
   5. **计算型伤害兜底**：灰烬打击这类用 `CalculatedDamageVar` + `CalculationBaseVar` 的牌没有 `Damage` 变量，
      直接读会得到 0 伤害；`FusionMath.DamageOf` 现在回退到 `CalculationBase`。实测 灰烬打击+灰烬打击 → `dmg=12`。
 
-- **M5 稀有度 + 附加效果已通（游戏内实测，2026-12-11）**：
-  - **三档稀有度**：白 / 蓝 / 金，只影响附加效果与卡框，不改基础数值公式。概率按幕递增，材料品质加成，未出金累计保底：
+- **M5 稀有度 + 附魔已通（v0.115.0 实测，2026-12-11）**：
+  - **三档稀有度**：白 / 蓝 / 金，只影响附魔档位与卡框，不改基础数值公式。概率按幕递增、材料品质加成、未出金累计保底：
     基础（蓝/金）第 1/2/3 幕 = 22/8、25/13、27/18（%）；每张蓝材料 +6/+2，每张金材料 +10/+4（上限蓝 +15、金 +8）；
     每没出金一次，下把金率 +12%，封顶 60%（`FusionOdds`）。
-  - **8 个附加效果**（`FusionEffect`，蓝池 5 个、金池 3 个）：坚韧 数值×1.35、洞察 抽 1、壁垒 +3 格挡、削弱 1 层虚弱、
-    怒火 +1 力量、凶暴 数值×2、涌流 抽 3、炽焰 +1 能量且本牌消耗。数值类（坚韧/凶暴）在**融合时**乘进伤害与格挡；
-    触发类在 `FusedCardBase.TriggerEffect` 里执行（`CardPileCmd.Draw` / `PowerCmd.Apply` / `PlayerCmd.GainEnergy`）。
-  - **卡框与动态卡名**：`RarityLevel` 映射到 `CardRarity`（白 Common / 蓝 Uncommon / 金 Rare），引擎自动换框；
-    `Title` 在有材料名时拼成「融合·A+B·效果名」，描述模板里的 `{EffectText}` 由 `AddExtraArgsToDescription` 填。
-  - **开发期强制档位钩子**：%APPDATA%\SlayTheSpire2\fusytest.txt 写入 "稀有度,效果"（如 `2,7` = 金 + 涌流）即可覆盖随机结果，
-    文件不存在时完全不生效。用来稳定验证金框/卡名/效果行，**别提交进仓库**（路径在用户目录）。
-  - **实测记录**：强制 `2,7` → 融合两张打击 → 卡组里「融合·打击+打击·涌流」（金框、12 伤害、描述含「涌流：打出时抽 3 张牌」）；
-    进战斗打出：`[Fusion] effect check … meta=True, effect=Torrent, rarity=Rare, materials=打击+打击`，敌人 49 → 37，
-    手牌 4 → 7（抽 3），能量 3 → 2（1 费），全部符合预期。
+  - **附魔直接用游戏原版**（采纳用户建议，比自研效果省一半代码）：白卡不附魔；蓝池 = 锋利+3 / 伶俐+3 / 迅速+1 / 稳定+1；
+    金池 = 本能 / 腐化 / 动量+3 / 活力+4。落卡时 `CardCmd.Enchant(ModelDb.Enchantment<T>().ToMutable(), card, amount)`，
+    先过 `EnchantmentModel.CanEnchant(card)`（技能牌自然吃不到「锋利」「本能」这种攻击类附魔），全被过滤就不附魔。
+  - **引擎负责的部分**：数值加成与触发（`ModifyCard` / 伤害计算）、卡面附魔横幅与提示、存档序列化、战斗内 clone ——
+    mod 不再手搓 `TriggerEffect`，卡名也不再拼效果名（横幅会显示「锋利」「本能」）。
+  - **卡框**：`FusionCardBase.RarityLevel` → `CardRarity`（白 Common / 蓝 Uncommon / 金 Rare），引擎自动换框；
+    动态卡名仍是「融合·A+B」。
+  - **开发期强制钩子**：`fusytest.txt` 写 `稀有度[,附魔名]`（如 `2`、`2,Instinct`），下一次融合强制该档位。
+    查找顺序：exe 目录 → 游戏根目录 → `%APPDATA%\SlayTheSpire2`（Godot 的 `AppContext.BaseDirectory` 是
+    `data_sts2_windows_x86_64\`，所以两处都找；文件不存在时完全不生效，**别提交进仓库**）。
+  - **实测记录**：打击+打击 → 蓝档随机到「锋利」→ 卡组里「融合·打击+打击」（蓝框、15 伤害、附魔图标），
+    控制台 `play STS2_MOD_CARD_FUSED_ATTACK1 1` 打出 15（12 + 锋利 3）；强制 `2,Instinct` → 金框「本能」，
+    打出 24（12 × 2），敌人 27 → 3。
   - 注意：游戏 2026-12-10 更新到 **v0.115.0**，本 mod 未改一行仍能正常加载（`STS2Mod initialized` / 13 mods），
     说明当前用的 API 面（RitsuLib 内容注册 / CardModel 虚方法 / RestSiteOption.Generate）没有破坏性变更。
+  - **出牌验证的小技巧**：`1.9` 之前的拖拽模拟在 0.115 上经常卡在"举牌瞄准"状态，
+    改用控制台 `play <卡牌ID> <目标索引>`（0 = 首个玩家，敌人随后）最稳。
 ## 0. 先看这一节：项目真正的三个难点
 
 

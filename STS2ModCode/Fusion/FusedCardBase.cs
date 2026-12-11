@@ -35,8 +35,7 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>稀有度档位（0 白 / 1 蓝 / 2 金），决定卡框与附加效果。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedRarityValue = new("sts2mod_fused_rarity");
 
-    /// <summary>附加效果编号（见 <see cref="FusionEffect"/>）。</summary>
-    public static readonly SavedAttachedState<FusedCardBase, int> FusedEffectValue = new("sts2mod_fused_effect");
+
 
     /// <summary>
     /// 一份融合卡的完整运行时数据。战斗里抽到的牌是引擎 clone 出来的新实例，
@@ -48,8 +47,7 @@ public abstract class FusedCardBase : ModCardTemplate
         int Block,
         int KeywordMask,
         string Materials,
-        int Rarity,
-        int Effect);
+        int Rarity);
 
     /// <summary>
     /// 融合数据挂在实例字段上：引擎的 MutableClone 走的是 MemberwiseClone（浅拷贝），
@@ -79,8 +77,7 @@ public abstract class FusedCardBase : ModCardTemplate
         FusedBlock.GetValueOrDefault(this),
         FusedKeywordMask.GetValueOrDefault(this),
         FusedMaterials.GetValueOrDefault(this) ?? string.Empty,
-        FusedRarityValue.GetValueOrDefault(this),
-        FusedEffectValue.GetValueOrDefault(this));
+        FusedRarityValue.GetValueOrDefault(this));
 
     protected FusedCardBase(int cost, CardType type)
         : base(cost, type, CardRarity.Common, TargetType.AnyEnemy, false)
@@ -101,8 +98,7 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>稀有度档位；控制台召唤的无状态卡是白卡。</summary>
     public FusionRarity RarityLevel => (FusionRarity)CurrentMeta.Rarity;
 
-    /// <summary>附加效果编号；无状态卡为 None。</summary>
-    public FusionEffect Effect => (FusionEffect)CurrentMeta.Effect;
+
 
     /// <summary>卡框颜色由 <see cref="CardModel.Rarity"/> 决定，覆写后金卡自动带金框。</summary>
     public override CardRarity Rarity => RarityLevel switch
@@ -125,50 +121,7 @@ public abstract class FusedCardBase : ModCardTemplate
                 return base.Title;
             }
 
-            string effectName = Effect == FusionEffect.None ? string.Empty : $"·{EffectName}";
-            return $"融合·{MaterialNames}{effectName}";
-        }
-    }
-
-    /// <summary>附加效果的本地化名；缺表时回退到枚举名。</summary>
-    public string EffectName
-    {
-        get
-        {
-            if (Effect == FusionEffect.None)
-            {
-                return string.Empty;
-            }
-
-            try
-            {
-                return new LocString("cards", FusionOdds.EffectNameKey(Effect)).GetFormattedText();
-            }
-            catch (Exception)
-            {
-                return Effect.ToString();
-            }
-        }
-    }
-
-    /// <summary>附加效果的描述行；缺表时给空串，卡面只显示基础描述。</summary>
-    public string EffectDescription
-    {
-        get
-        {
-            if (Effect == FusionEffect.None)
-            {
-                return string.Empty;
-            }
-
-            try
-            {
-                return new LocString("cards", FusionOdds.EffectDescriptionKey(Effect)).GetFormattedText();
-            }
-            catch (Exception)
-            {
-                return string.Empty;
-            }
+            return $"融合·{MaterialNames}";
         }
     }
 
@@ -218,7 +171,6 @@ public abstract class FusedCardBase : ModCardTemplate
         FusedKeywordMask.Set(target, meta.KeywordMask);
         FusedMaterials.Set(target, meta.Materials);
         FusedRarityValue.Set(target, meta.Rarity);
-        FusedEffectValue.Set(target, meta.Effect);
 
         // SavedAttachedState 在 clone 上的写入实测会被引擎盖掉，运行时以这张弱表为准。
         AttachMeta(target, meta);
@@ -290,54 +242,7 @@ public abstract class FusedCardBase : ModCardTemplate
             await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay);
         }
 
-        await TriggerEffect(choiceContext, cardPlay);
+
     }
 
-    /// <summary>把附加效果那行文字塞进卡面描述（10 张融合卡的描述模板里带 {EffectText} 占位符）。</summary>
-    protected override void AddExtraArgsToDescription(LocString description)
-    {
-        base.AddExtraArgsToDescription(description);
-        description.Add("EffectText", EffectDescription);
-    }
-
-    /// <summary>执行附加效果。数值类（坚韧 / 凶暴）在落卡时已经乘进伤害与格挡，这里只处理触发类。</summary>
-    private async Task TriggerEffect(PlayerChoiceContext choiceContext, CardPlay cardPlay)
-    {
-        Entry.Logger.Info(
-            $"[Fusion] effect check {Id.Entry}: meta={(_metaData != null)}, hash={GetHashCode()}, effect={Effect}, rarity={RarityLevel}, materials={MaterialNames}");
-
-        switch (Effect)
-        {
-            case FusionEffect.Insight:
-                await CardPileCmd.Draw(choiceContext, 1m, Owner);
-                break;
-
-            case FusionEffect.Bulwark:
-                await CreatureCmd.GainBlock(Owner.Creature, 3m, ValueProp.Move, cardPlay);
-                break;
-
-            case FusionEffect.Weaken when cardPlay.Target is { } weakTarget:
-                await PowerCmd.Apply<WeakPower>(choiceContext, weakTarget, 1m, Owner.Creature, this);
-                break;
-
-            case FusionEffect.Fury:
-                await PowerCmd.Apply<StrengthPower>(choiceContext, Owner.Creature, 1m, Owner.Creature, this);
-                break;
-
-            case FusionEffect.Torrent:
-                await CardPileCmd.Draw(choiceContext, 3m, Owner);
-                break;
-
-            case FusionEffect.Inferno:
-                await PlayerCmd.GainEnergy(1m, Owner);
-
-                // 炽焰：打一次就烧掉，等于一次性加速。
-                if (!Keywords.Contains(CardKeyword.Exhaust))
-                {
-                    AddKeyword(CardKeyword.Exhaust);
-                }
-
-                break;
-        }
-    }
 }
