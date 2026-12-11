@@ -23,9 +23,15 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
 
     public override string OptionId => "FUSION";
 
-    /// <summary>牌组里至少要有两张可移除的牌，且这个火堆还没用过融合。</summary>
+    /// <summary>牌组里至少要有两张"可融合"的牌，且这个火堆还没用过融合。</summary>
     public override bool IsEnabled =>
-        !FusionUsage.UsedAt(Owner) && Owner.Deck.Cards.Count(c => c.IsRemovable) >= 2;
+        !FusionUsage.UsedAt(Owner) && Owner.Deck.Cards.Count(CanFuse) >= 2;
+
+    /// <summary>
+    /// 融合过的卡不能再当材料 —— 否则可以反复叠同一张卡，数值会滚雪球。
+    /// 以后如果要做"二次融合"，只改这一个判据即可。
+    /// </summary>
+    private static bool CanFuse(CardModel card) => card.IsRemovable && card is not FusedCardBase;
 
     public override RestSiteOptionAssetProfile AssetProfile =>
         new($"{Entry.ResPath}/images/ui/rest_site/option_fusion.png");
@@ -44,10 +50,17 @@ public sealed class FusionRestSiteOption : ModRestSiteOptionTemplate
         };
 
         List<CardModel> picked = (await CardSelectCmd.FromDeckGeneric(
-            Owner, prefs, c => c.IsRemovable)).ToList();
+            Owner, prefs, CanFuse)).ToList();
 
         if (picked.Count != 2)
         {
+            return false;
+        }
+
+        // 双保险：UI 已经过滤过融合卡，这里再挡一次（控制台/脚本也可能调进来）。
+        if (picked.Any(static card => card is FusedCardBase))
+        {
+            Entry.Logger.Info("[Fusion] refused: 融合卡不能作为融合材料");
             return false;
         }
 
