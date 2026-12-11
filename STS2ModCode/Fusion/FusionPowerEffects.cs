@@ -1,0 +1,97 @@
+using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
+using MegaCrit.Sts2.Core.Models;
+
+namespace STS2Mod.Fusion;
+
+/// <summary>
+/// 融合卡继承下来的"状态类"效果。只做四类最常用的：易伤 / 虚弱 / 力量 / 敏捷。
+/// 这四类在原版卡里都写成 <c>PowerVar&lt;T&gt;</c>（名字就是 Power 类型名），
+/// 所以可以从材料的 <c>DynamicVars</c> 里直接读出来，不需要按卡 id 维护表。
+/// </summary>
+public readonly record struct FusionPowerEffects(int Vulnerable, int Weak, int Strength, int Dexterity)
+{
+    public static FusionPowerEffects None => default;
+
+    public bool IsEmpty => Vulnerable <= 0 && Weak <= 0 && Strength <= 0 && Dexterity <= 0;
+
+    public static FusionPowerEffects operator +(FusionPowerEffects a, FusionPowerEffects b) =>
+        new(a.Vulnerable + b.Vulnerable, a.Weak + b.Weak, a.Strength + b.Strength, a.Dexterity + b.Dexterity);
+
+    public int Pack() => Vulnerable | (Weak << 6) | (Strength << 12) | (Dexterity << 18);
+
+    public static FusionPowerEffects Unpack(int raw) => new(
+        raw & 0x3F,
+        (raw >> 6) & 0x3F,
+        (raw >> 12) & 0x3F,
+        (raw >> 18) & 0x3F);
+
+    /// <summary>读一张牌的 DynamicVars，挑出四类 PowerVar 的数值。</summary>
+    public static FusionPowerEffects Of(CardModel card)
+    {
+        int vulnerable = 0, weak = 0, strength = 0, dexterity = 0;
+
+        foreach (DynamicVar variable in card.DynamicVars.Values)
+        {
+
+            int amount = variable.IntValue;
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            switch (variable.Name)
+            {
+                case "VulnerablePower":
+                    vulnerable += amount;
+                    break;
+                case "WeakPower":
+                    weak += amount;
+                    break;
+                case "StrengthPower":
+                    strength += amount;
+                    break;
+                case "DexterityPower":
+                    dexterity += amount;
+                    break;
+            }
+        }
+
+        return new FusionPowerEffects(vulnerable, weak, strength, dexterity);
+    }
+
+    /// <summary>描述行：按「己方在前、敌方在后」拼成一段，交给 <c>{EffectLine}</c> 占位符。</summary>
+    public string ToDescriptionLine()
+    {
+        List<string> parts = [];
+
+        if (Strength > 0)
+        {
+            parts.Add(Format("STS2_MOD_FUSION_GAIN_STRENGTH", Strength));
+        }
+
+        if (Dexterity > 0)
+        {
+            parts.Add(Format("STS2_MOD_FUSION_GAIN_DEXTERITY", Dexterity));
+        }
+
+        if (Vulnerable > 0)
+        {
+            parts.Add(Format("STS2_MOD_FUSION_APPLY_VULNERABLE", Vulnerable));
+        }
+
+        if (Weak > 0)
+        {
+            parts.Add(Format("STS2_MOD_FUSION_APPLY_WEAK", Weak));
+        }
+
+        return parts.Count == 0 ? string.Empty : string.Concat(parts);
+    }
+
+    private static string Format(string key, int count)
+    {
+        LocString line = new("cards", key);
+        line.Add("Count", count);
+        return line.GetFormattedText();
+    }
+}

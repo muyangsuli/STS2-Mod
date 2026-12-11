@@ -102,8 +102,9 @@ public static class FusionMath
         }
 
         TargetType target = ResolveTarget(a, b);
+        FusionPowerEffects effects = FusionPowerEffects.Of(a) + FusionPowerEffects.Of(b);
 
-        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity, target);
+        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity, target, effects);
     }
 
     /// <summary>

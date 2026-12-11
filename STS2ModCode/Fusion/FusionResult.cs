@@ -13,4 +13,5 @@ public sealed record FusionResult(
     FusionRarity Rarity = FusionRarity.Common,
     FusionEnchant Enchant = FusionEnchant.None,
     int NextPity = 0,
-    TargetType Target = TargetType.Self);
+    TargetType Target = TargetType.Self,
+    FusionPowerEffects Effects = default);

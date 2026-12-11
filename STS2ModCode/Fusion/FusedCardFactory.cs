@@ -43,6 +43,7 @@ public static class FusedCardFactory
             // 指向方式：材料里有攻击/单体牌就保留选敌，全是防御这种就"对自己"、直接打出。
             fused.FusedTarget = result.Target;
             FusedCardBase.FusedTargetValue.Set(fused, (int)result.Target);
+        FusedCardBase.FusedEffectValue.Set(fused, result.Effects.Pack());
 
             // 运行时以弱表为准（存档序列化仍靠上面的 state）。
             FusedCardBase.AttachMeta(
@@ -52,7 +53,8 @@ public static class FusedCardFactory
                     result.Block,
                     keywordMask,
                     result.MaterialNames,
-                    (int)result.Rarity));
+                    (int)result.Rarity,
+                    result.Effects));
 
             fused.ApplyInheritedKeywords();
 

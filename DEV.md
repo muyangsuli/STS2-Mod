@@ -105,6 +105,17 @@
     否则读档后攻击卡会变成"对自己"。
   - 实测：`防御+防御` → `targetType=Self, hasTarget=False`，格挡 +10 正常；`挑衅+防御` → `targetType=AnyEnemy`，保留选敌；
     存读档后两种卡的目标类型都正确还原。`AllEnemies` 分支代码已实现（`TargetingAllOpponents`），尚未在游戏内实测。
+- **状态类效果继承（2026-12-11，用户实测反馈"挑衅+防御 没有易伤描述"）**：
+  - 问题：`OnPlay` 只结算伤害/格挡/关键词，`挑衅` 的"给予 1 层易伤"从来没被继承，卡面也不会写。
+  - 规则（用户确认）：只继承**状态类**效果 —— 易伤 / 虚弱 / 力量 / 敏捷；同名相加；描述里按固定顺序分行列出。
+  - 实现：这些效果在原版卡里都是 `PowerVar<T>`（`DynamicVar.Name == typeof(T).Name`），所以不需要按卡 id 维护表，
+    直接读材料的 `DynamicVars` 即可 —— 见 `FusionPowerEffects.Of(card)`；结果打包进 `SavedAttachedState<int> FusedEffectValue`
+    （键 `sts2mod_fused_effects`，每项 6 bit）。出牌时给自己 `StrengthPower`/`DexterityPower`、给目标 `VulnerablePower`/`WeakPower`。
+  - 描述：`CardModel.Description` 不是虚属性，但 `AddExtraArgsToDescription(LocString)` 是虚方法，
+    在融合卡里重写它把 `{EffectLine}` 填成「给予 {Count} 层易伤。」这类文本；占位符写在本地化模板末尾。
+  - 实测：`痛击+打击` → 卡面「造成 14 点伤害。给予 2 层易伤。在本场战斗中这张牌的伤害增加3点。」，
+    对 22 血老鼠打出后 22 → 8，并挂上 2 层易伤。
+  - 注意：**修复前生成的融合卡不会追溯**，旧卡仍是空效果，需要重新融合。
 ## 0. 先看这一节：项目真正的三个难点
 
 

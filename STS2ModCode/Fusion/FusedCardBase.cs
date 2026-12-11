@@ -39,6 +39,9 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>指向方式（0 未知 / 1 自己 / 2 单体敌人 / 3 全体敌人），存档后要靠它还原"要不要选目标"。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedTargetValue = new("sts2mod_fused_target");
 
+    /// <summary>从材料继承的状态类效果（易伤/虚弱/力量/敏捷，各占 6 bit）。</summary>
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedEffectValue = new("sts2mod_fused_effects");
+
 
 
     /// <summary>
@@ -51,7 +54,8 @@ public abstract class FusedCardBase : ModCardTemplate
         int Block,
         int KeywordMask,
         string Materials,
-        int Rarity);
+        int Rarity,
+        FusionPowerEffects Effects = default);
 
     /// <summary>
     /// 融合数据挂在实例字段上：引擎的 MutableClone 走的是 MemberwiseClone（浅拷贝），
@@ -81,7 +85,8 @@ public abstract class FusedCardBase : ModCardTemplate
         FusedBlock.GetValueOrDefault(this),
         FusedKeywordMask.GetValueOrDefault(this),
         FusedMaterials.GetValueOrDefault(this) ?? string.Empty,
-        FusedRarityValue.GetValueOrDefault(this));
+        FusedRarityValue.GetValueOrDefault(this),
+        FusionPowerEffects.Unpack(FusedEffectValue.GetValueOrDefault(this)));
 
     protected FusedCardBase(int cost, CardType type)
         : base(cost, type, CardRarity.Common, TargetType.Self, false)
@@ -110,6 +115,8 @@ public abstract class FusedCardBase : ModCardTemplate
     public int DamageValue => CurrentMeta.Damage;
 
     public int BlockValue => CurrentMeta.Block;
+
+    public FusionPowerEffects EffectsValue => CurrentMeta.Effects;
 
     /// <summary>材料显示名，形如「打击+防御」；控制台直接召唤的无状态卡为空串。</summary>
     public string MaterialNames => CurrentMeta.Materials;
@@ -282,7 +289,44 @@ public abstract class FusedCardBase : ModCardTemplate
             await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay);
         }
 
+        // 状态类效果：从材料继承（易伤/虚弱 打给目标，力量/敏捷 加给自己）。
+        FusionPowerEffects effects = EffectsValue;
+        if (!effects.IsEmpty)
+        {
+            Entry.Logger.Info($"[Fusion] effects {Id.Entry}: vuln={effects.Vulnerable}, weak={effects.Weak}, " +
+                              $"str={effects.Strength}, dex={effects.Dexterity}");
 
+            if (effects.Strength > 0)
+            {
+                await PowerCmd.Apply<StrengthPower>(choiceContext, Owner.Creature, effects.Strength, Owner.Creature, this);
+            }
+
+            if (effects.Dexterity > 0)
+            {
+                await PowerCmd.Apply<DexterityPower>(choiceContext, Owner.Creature, effects.Dexterity, Owner.Creature, this);
+            }
+
+            if (effects.Vulnerable > 0 && cardPlay.Target is { } vulnerableTarget)
+            {
+                await PowerCmd.Apply<VulnerablePower>(choiceContext, vulnerableTarget, effects.Vulnerable, Owner.Creature, this);
+            }
+
+            if (effects.Weak > 0 && cardPlay.Target is { } weakTarget)
+            {
+                await PowerCmd.Apply<WeakPower>(choiceContext, weakTarget, effects.Weak, Owner.Creature, this);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 描述模板末尾留了 <c>{EffectLine}</c> 占位：这里把"易伤/力量"等状态效果拼进去。
+    /// 没有效果时填空串，模板前半句照常显示。
+    /// </summary>
+    protected override void AddExtraArgsToDescription(LocString description)
+    {
+        base.AddExtraArgsToDescription(description);
+        string line = EffectsValue.ToDescriptionLine();
+        description.Add("EffectLine", line);
     }
 
 }
