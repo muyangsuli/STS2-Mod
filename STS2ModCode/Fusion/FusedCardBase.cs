@@ -38,23 +38,71 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>附加效果编号（见 <see cref="FusionEffect"/>）。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedEffectValue = new("sts2mod_fused_effect");
 
+    /// <summary>
+    /// 一份融合卡的完整运行时数据。战斗里抽到的牌是引擎 clone 出来的新实例，
+    /// <see cref="SavedAttachedState{TModel,TValue}"/> 能不能跟过去取决于 clone 时机（实测常常跟不上），
+    /// 所以运行时一律以这张按实例挂的弱表为准，存档序列化才用 SavedAttachedState。
+    /// </summary>
+    public sealed record FusionMetaData(
+        int Damage,
+        int Block,
+        int KeywordMask,
+        string Materials,
+        int Rarity,
+        int Effect);
+
+    /// <summary>
+    /// 融合数据挂在实例字段上：引擎的 MutableClone 走的是 MemberwiseClone（浅拷贝），
+    /// 这个字段会被原样带过去，正好绕开 SavedAttachedState 在 clone 上读不到的坑。
+    /// </summary>
+    private FusionMetaData? _metaData;
+
+    /// <summary>把一份融合数据挂到卡牌实例上（构造后、读档后、被 clone 后都要挂）。</summary>
+    public static void AttachMeta(CardModel card, FusionMetaData data)
+    {
+        if (card is FusedCardBase fused)
+        {
+            fused._metaData = data;
+        }
+    }
+
+    /// <summary>从实例上取融合数据；没有则说明这是图鉴/控制台造出来的无状态卡。</summary>
+    public static bool TryGetMeta(CardModel card, out FusionMetaData? data)
+    {
+        data = (card as FusedCardBase)?._metaData;
+        return data is not null;
+    }
+
+    /// <summary>把这张卡当前的 state 读成一份运行时数据。</summary>
+    public FusionMetaData ReadMeta() => new(
+        FusedDamage.GetValueOrDefault(this),
+        FusedBlock.GetValueOrDefault(this),
+        FusedKeywordMask.GetValueOrDefault(this),
+        FusedMaterials.GetValueOrDefault(this) ?? string.Empty,
+        FusedRarityValue.GetValueOrDefault(this),
+        FusedEffectValue.GetValueOrDefault(this));
+
     protected FusedCardBase(int cost, CardType type)
         : base(cost, type, CardRarity.Common, TargetType.AnyEnemy, false)
     {
     }
 
-    public int DamageValue => FusedDamage.GetValueOrDefault(this);
 
-    public int BlockValue => FusedBlock.GetValueOrDefault(this);
+    /// <summary>这张卡当前的融合数据：优先读实例弱表，读不到再回落 state。</summary>
+    public FusionMetaData CurrentMeta => TryGetMeta(this, out FusionMetaData? meta) && meta is not null ? meta : ReadMeta();
+
+    public int DamageValue => CurrentMeta.Damage;
+
+    public int BlockValue => CurrentMeta.Block;
 
     /// <summary>材料显示名，形如「打击+防御」；控制台直接召唤的无状态卡为空串。</summary>
-    public string MaterialNames => FusedMaterials.GetValueOrDefault(this) ?? string.Empty;
+    public string MaterialNames => CurrentMeta.Materials;
 
     /// <summary>稀有度档位；控制台召唤的无状态卡是白卡。</summary>
-    public FusionRarity RarityLevel => (FusionRarity)FusedRarityValue.GetValueOrDefault(this);
+    public FusionRarity RarityLevel => (FusionRarity)CurrentMeta.Rarity;
 
     /// <summary>附加效果编号；无状态卡为 None。</summary>
-    public FusionEffect Effect => (FusionEffect)FusedEffectValue.GetValueOrDefault(this);
+    public FusionEffect Effect => (FusionEffect)CurrentMeta.Effect;
 
     /// <summary>卡框颜色由 <see cref="CardModel.Rarity"/> 决定，覆写后金卡自动带金框。</summary>
     public override CardRarity Rarity => RarityLevel switch
@@ -163,12 +211,17 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>把这张卡的数值/词条/材料名/稀有度复制到另一份实例（战斗里的 clone 用）。</summary>
     public void CopyStateTo(FusedCardBase target)
     {
-        FusedDamage.Set(target, DamageValue);
-        FusedBlock.Set(target, BlockValue);
-        FusedKeywordMask.Set(target, FusedKeywordMask.GetValueOrDefault(this));
-        FusedMaterials.Set(target, MaterialNames);
-        FusedRarityValue.Set(target, (int)RarityLevel);
-        FusedEffectValue.Set(target, (int)Effect);
+        FusionMetaData meta = CurrentMeta;
+
+        FusedDamage.Set(target, meta.Damage);
+        FusedBlock.Set(target, meta.Block);
+        FusedKeywordMask.Set(target, meta.KeywordMask);
+        FusedMaterials.Set(target, meta.Materials);
+        FusedRarityValue.Set(target, meta.Rarity);
+        FusedEffectValue.Set(target, meta.Effect);
+
+        // SavedAttachedState 在 clone 上的写入实测会被引擎盖掉，运行时以这张弱表为准。
+        AttachMeta(target, meta);
         target.RefreshDynamicVars();
         target.ApplyInheritedKeywords();
     }
@@ -195,6 +248,10 @@ public abstract class FusedCardBase : ModCardTemplate
     protected override void AfterDeserialized()
     {
         base.AfterDeserialized();
+
+        // 读档后的实例没有弱表条目：把 state 读一遍挂进去，之后（含 clone）都走弱表。
+        AttachMeta(this, ReadMeta());
+
         RefreshDynamicVars();
 
         // 词条是运行时挂上去的，读档后需要按掩码补回（AddKeyword 幂等）。
@@ -246,6 +303,9 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>执行附加效果。数值类（坚韧 / 凶暴）在落卡时已经乘进伤害与格挡，这里只处理触发类。</summary>
     private async Task TriggerEffect(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        Entry.Logger.Info(
+            $"[Fusion] effect check {Id.Entry}: meta={(_metaData != null)}, hash={GetHashCode()}, effect={Effect}, rarity={RarityLevel}, materials={MaterialNames}");
+
         switch (Effect)
         {
             case FusionEffect.Insight:

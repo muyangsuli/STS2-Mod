@@ -104,6 +104,42 @@ public static class FusionOdds
             : (FusionRarity.Common, pity + 1);
     }
 
+    /// <summary>
+    /// 开发期强制档位钩子：存在 %APPDATA%\SlayTheSpire2\fusytest.txt 时，用文件里的 "稀有度,效果"
+    /// （例如 "2,7"）覆盖随机结果，用来稳定地检查蓝框/金框、卡名与附加效果的渲染。
+    /// 文件不存在时完全不生效。
+    /// </summary>
+    public static (FusionRarity Rarity, FusionEffect Effect)? ReadDebugOverride()
+    {
+        string path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "SlayTheSpire2",
+            "fusytest.txt");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            string[] parts = File.ReadAllText(path).Trim().Split(',');
+            if (parts.Length < 2
+                || !int.TryParse(parts[0].Trim(), out int rarity)
+                || !int.TryParse(parts[1].Trim(), out int effect)
+                || !Enum.IsDefined(typeof(FusionRarity), rarity)
+                || !Enum.IsDefined(typeof(FusionEffect), effect))
+            {
+                return null;
+            }
+
+            return ((FusionRarity)rarity, (FusionEffect)effect);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>按档位抽一条附加效果：白没有，蓝从 B1-B5 里抽，金从 G1-G3 里抽。</summary>
     public static FusionEffect PickEffect(FusionRarity rarity, Random rng) => rarity switch
     {

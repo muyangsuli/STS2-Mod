@@ -39,14 +39,17 @@
   2. 游戏运行时锁 `mods\STS2Mod\STS2Mod.dll`，改代码必须先关游戏；完整循环是「关游戏 → `dotnet publish` → Steam 启动 → 验证」。
   3. 验证卡牌最省事的办法是开发者控制台（`` ` `` 键）：`card <ID> Deck` 直接塞进牌组、`room RestSite` 直接跳到火堆、
      `win` 秒杀当前战斗。图鉴只列"已发现"的牌，**不能**用来判断卡有没有注册成功。
-  4. **战斗里的 clone 不复制 `SavedAttachedState`**（2026-12-10 实测踩到）：牌库里明明是「融合·打击+打击 / 造成 12 点伤害」，
-     进战斗后手牌只剩「融合火花」，拖出去**零伤害**。原因是手牌实例来自 `CardScope.CloneCard`，
-     `DynamicVarSet.Clone` 会复制 `BaseValue`（所以卡面数字是对的），但 RitsuLib 的 `SavedAttachedState` 是另一本字典，不随 clone 走，
-     `OnPlay` 里读 `DamageValue` 就拿到 0。修法两层：
-     - 结算以 `DynamicVars` 为准：`Math.Max(DamageValue, DynamicVars.Damage.BaseValue)`，state 只当兜底；
-     - `Entry.Initialize` 注册 `ModelCloneRegistry.For(ModId).Register("fused_card_state", …)`，
-       clone 完成后用 `CopyStateTo` 复制 4 个 state 并重刷 `DynamicVars`/词条，标题与「消耗」才会跟着进战斗。
-     **教训**：`damage_dealt` 是整局累计，不能用来判断单次出牌；要看 `[Fusion] play … damage=…` 日志 + 敌人血量差。
+  4. **战斗里的 clone 不复制 `SavedAttachedState`**（2026-12-10 实测踩到，2026-12-11 彻底修好）：牌库里明明是「融合·打击+打击 / 造成 12 点伤害」，
+     进战斗后手牌拖出去不打伤害、附加效果也不触发。根因是手牌实例来自 `AbstractModel.MutableClone`：
+     它走 `MemberwiseClone`（浅拷贝）+ `DeepCloneFields`，`DynamicVarSet` 的 `BaseValue` 会被带过去（所以卡面数字对），
+     但 RitsuLib 的 `SavedAttachedState` 在 clone 上读不回原型写进去的值。**最终修法（已实测通过）**：
+     - 运行时数据挂**实例字段** `FusedCardBase._metaData`（`FusionMetaData`：伤害/格挡/词条掩码/材料名/稀有度/效果），
+       浅拷贝天然带到 clone；`AttachMeta` / `TryGetMeta` 是唯一读写口，所有 getter「先读字段、再回落 state」。
+     - 三个写入点：`FusedCardFactory.Create`（刚融合）、`AfterDeserialized`（读档）、`CopyStateTo`（clone 回调，
+       `Entry.Initialize` 里用 `ModelCloneRegistry.For(ModId).Register("fused_card_state", …)` 注册）。
+     - `SavedAttachedState` 照样写，它只负责存档序列化。
+     **教训**：① `damage_dealt` 是整局累计，别用来判断单次出牌，看 `[Fusion] play … damage=…` / `effect check … effect=…` + 敌人血量差；
+     ② 别拿旧存档里的老卡判断新代码——老卡 state 里没有新字段，日志会显示 `effect=None, materials=`，那是数据旧不是逻辑坏。
 - **存档往返已通（游戏内实测，2026-12-10）**：`SavedAttachedState` 的两个 int 会随存档写成
   `props.ints: [{name:"FusedCardBase_sts2mod_fused_damage", value:12}]`；重启游戏 → 继续游戏后卡面仍是「造成 12 点伤害」。
   **关键**：读档路径是 `CardModel.FromSerializable` → `save.Props.Fill(card)` → `AfterDeserialized()`，
@@ -71,6 +74,22 @@
   5. **计算型伤害兜底**：灰烬打击这类用 `CalculatedDamageVar` + `CalculationBaseVar` 的牌没有 `Damage` 变量，
      直接读会得到 0 伤害；`FusionMath.DamageOf` 现在回退到 `CalculationBase`。实测 灰烬打击+灰烬打击 → `dmg=12`。
 
+- **M5 稀有度 + 附加效果已通（游戏内实测，2026-12-11）**：
+  - **三档稀有度**：白 / 蓝 / 金，只影响附加效果与卡框，不改基础数值公式。概率按幕递增，材料品质加成，未出金累计保底：
+    基础（蓝/金）第 1/2/3 幕 = 22/8、25/13、27/18（%）；每张蓝材料 +6/+2，每张金材料 +10/+4（上限蓝 +15、金 +8）；
+    每没出金一次，下把金率 +12%，封顶 60%（`FusionOdds`）。
+  - **8 个附加效果**（`FusionEffect`，蓝池 5 个、金池 3 个）：坚韧 数值×1.35、洞察 抽 1、壁垒 +3 格挡、削弱 1 层虚弱、
+    怒火 +1 力量、凶暴 数值×2、涌流 抽 3、炽焰 +1 能量且本牌消耗。数值类（坚韧/凶暴）在**融合时**乘进伤害与格挡；
+    触发类在 `FusedCardBase.TriggerEffect` 里执行（`CardPileCmd.Draw` / `PowerCmd.Apply` / `PlayerCmd.GainEnergy`）。
+  - **卡框与动态卡名**：`RarityLevel` 映射到 `CardRarity`（白 Common / 蓝 Uncommon / 金 Rare），引擎自动换框；
+    `Title` 在有材料名时拼成「融合·A+B·效果名」，描述模板里的 `{EffectText}` 由 `AddExtraArgsToDescription` 填。
+  - **开发期强制档位钩子**：%APPDATA%\SlayTheSpire2\fusytest.txt 写入 "稀有度,效果"（如 `2,7` = 金 + 涌流）即可覆盖随机结果，
+    文件不存在时完全不生效。用来稳定验证金框/卡名/效果行，**别提交进仓库**（路径在用户目录）。
+  - **实测记录**：强制 `2,7` → 融合两张打击 → 卡组里「融合·打击+打击·涌流」（金框、12 伤害、描述含「涌流：打出时抽 3 张牌」）；
+    进战斗打出：`[Fusion] effect check … meta=True, effect=Torrent, rarity=Rare, materials=打击+打击`，敌人 49 → 37，
+    手牌 4 → 7（抽 3），能量 3 → 2（1 费），全部符合预期。
+  - 注意：游戏 2026-12-10 更新到 **v0.115.0**，本 mod 未改一行仍能正常加载（`STS2Mod initialized` / 13 mods），
+    说明当前用的 API 面（RitsuLib 内容注册 / CardModel 虚方法 / RestSiteOption.Generate）没有破坏性变更。
 ## 0. 先看这一节：项目真正的三个难点
 
 

@@ -31,12 +31,26 @@ public static class FusedCardFactory
 
         if (card is FusedCardBase fused)
         {
+            int keywordMask = ToMask(result.Keywords);
+
             FusedCardBase.FusedDamage.Set(fused, result.Damage);
             FusedCardBase.FusedBlock.Set(fused, result.Block);
             FusedCardBase.FusedMaterials.Set(fused, result.MaterialNames);
-            FusedCardBase.FusedKeywordMask.Set(fused, ToMask(result.Keywords));
+            FusedCardBase.FusedKeywordMask.Set(fused, keywordMask);
             FusedCardBase.FusedRarityValue.Set(fused, (int)result.Rarity);
             FusedCardBase.FusedEffectValue.Set(fused, (int)result.Effect);
+
+            // 运行时以弱表为准（存档序列化仍靠上面的 state）。
+            FusedCardBase.AttachMeta(
+                fused,
+                new FusedCardBase.FusionMetaData(
+                    result.Damage,
+                    result.Block,
+                    keywordMask,
+                    result.MaterialNames,
+                    (int)result.Rarity,
+                    (int)result.Effect));
+
             fused.ApplyInheritedKeywords();
 
             // DynamicVars 是惰性初始化的：卡牌一创建就可能被读一次（卡面描述/图鉴），

@@ -94,6 +94,13 @@ public static class FusionMath
 
         (FusionRarity rarity, int nextPity) = FusionOdds.Roll([a.Rarity, b.Rarity], actIndex, pity, rng);
         FusionEffect effect = FusionOdds.PickEffect(rarity, rng);
+
+        if (FusionOdds.ReadDebugOverride() is { } forced)
+        {
+            rarity = forced.Rarity;
+            effect = forced.Effect;
+        }
+
         (damage, block) = FusionOdds.ApplyNumericEffect(effect, damage, block);
 
         return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, effect, nextPity);

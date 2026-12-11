@@ -45,6 +45,7 @@ public partial class Entry
                 if (context.Prototype is Fusion.FusedCardBase source
                     && context.ClonedModel is Fusion.FusedCardBase clone)
                 {
+                    Logger.Info($"[Fusion] clone state {source.Id.Entry} -> {clone.Id.Entry}");
                     source.CopyStateTo(clone);
                 }
             });
