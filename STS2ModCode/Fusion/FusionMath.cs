@@ -101,8 +101,29 @@ public static class FusionMath
             enchant = forced.Enchant;
         }
 
-        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity);
+        TargetType target = ResolveTarget(a, b);
+
+        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity, target);
     }
+
+    /// <summary>
+    /// 融合卡的指向规则：有材料要求选目标，融合卡就保留该要求；都不要求就打成"对自己"（无需选目标）。
+    /// 目前只处理单体敌人 / 全体敌人两档（多人模式的 AnyAlly 等先不管）。
+    /// </summary>
+    public static TargetType ResolveTarget(CardModel a, CardModel b)
+    {
+        bool allEnemies = a.TargetType == TargetType.AllEnemies || b.TargetType == TargetType.AllEnemies;
+        if (allEnemies)
+        {
+            return TargetType.AllEnemies;
+        }
+
+        bool singleEnemy = IsSingleEnemy(a.TargetType) || IsSingleEnemy(b.TargetType);
+        return singleEnemy ? TargetType.AnyEnemy : TargetType.Self;
+    }
+
+    private static bool IsSingleEnemy(TargetType target) =>
+        target is TargetType.AnyEnemy or TargetType.RandomEnemy;
 
     /// <summary>取材料牌不带升级后缀的显示名（用于融合卡的动态卡名）。</summary>
     public static string DisplayName(CardModel card) =>

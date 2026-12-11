@@ -40,6 +40,10 @@ public static class FusedCardFactory
             FusedCardBase.FusedKeywordMask.Set(fused, keywordMask);
             FusedCardBase.FusedRarityValue.Set(fused, (int)result.Rarity);
 
+            // 指向方式：材料里有攻击/单体牌就保留选敌，全是防御这种就"对自己"、直接打出。
+            fused.FusedTarget = result.Target;
+            FusedCardBase.FusedTargetValue.Set(fused, (int)result.Target);
+
             // 运行时以弱表为准（存档序列化仍靠上面的 state）。
             FusedCardBase.AttachMeta(
                 fused,

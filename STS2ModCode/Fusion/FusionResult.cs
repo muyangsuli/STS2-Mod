@@ -12,4 +12,5 @@ public sealed record FusionResult(
     string MaterialNames,
     FusionRarity Rarity = FusionRarity.Common,
     FusionEnchant Enchant = FusionEnchant.None,
-    int NextPity = 0);
+    int NextPity = 0,
+    TargetType Target = TargetType.Self);

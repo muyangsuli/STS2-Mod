@@ -95,6 +95,16 @@
     说明当前用的 API 面（RitsuLib 内容注册 / CardModel 虚方法 / RestSiteOption.Generate）没有破坏性变更。
   - **出牌验证的小技巧**：`1.9` 之前的拖拽模拟在 0.115 上经常卡在"举牌瞄准"状态，
     改用控制台 `play <卡牌ID> <目标索引>`（0 = 首个玩家，敌人随后）最稳。
+- **指向规则修复（2026-12-11，用户实测反馈）**：
+  - 问题：融合卡构造函数写死 `TargetType.AnyEnemy`，导致 `防御+防御` 也必须先点敌人才能打出。
+  - 规则（单人模式，按材料推导）：任一材料 `AllEnemies` → 全体；否则任一材料 `AnyEnemy`/`RandomEnemy` → 单体敌人；
+    否则 → 自己（直接打出，不需要点目标）。即「有需要选中的材料，就保留选中条件」。
+  - 实现：`FusionMath.ResolveTarget` 算目标 → `FusionResult.Target` → `FusedCardBase.FusedTarget`（覆写 `TargetType`）；
+    出牌时 `AttackCommand.TargetingAllOpponents(combatState)` / `Targeting(cardPlay.Target)`；clone 走 `CopyStateTo` 带过去。
+  - 存档：新增 `SavedAttachedState<int> FusedTargetValue`（键 `sts2mod_fused_target`，0=老存档未知 → 攻击按选敌、其余按自己兜底），
+    否则读档后攻击卡会变成"对自己"。
+  - 实测：`防御+防御` → `targetType=Self, hasTarget=False`，格挡 +10 正常；`挑衅+防御` → `targetType=AnyEnemy`，保留选敌；
+    存读档后两种卡的目标类型都正确还原。`AllEnemies` 分支代码已实现（`TargetingAllOpponents`），尚未在游戏内实测。
 ## 0. 先看这一节：项目真正的三个难点
 
 

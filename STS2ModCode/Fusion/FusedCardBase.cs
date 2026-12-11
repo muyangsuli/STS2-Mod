@@ -1,5 +1,6 @@
 using System;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Localization;
@@ -34,6 +35,9 @@ public abstract class FusedCardBase : ModCardTemplate
 
     /// <summary>稀有度档位（0 白 / 1 蓝 / 2 金），决定卡框与附加效果。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedRarityValue = new("sts2mod_fused_rarity");
+
+    /// <summary>指向方式（0 未知 / 1 自己 / 2 单体敌人 / 3 全体敌人），存档后要靠它还原"要不要选目标"。</summary>
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedTargetValue = new("sts2mod_fused_target");
 
 
 
@@ -80,9 +84,24 @@ public abstract class FusedCardBase : ModCardTemplate
         FusedRarityValue.GetValueOrDefault(this));
 
     protected FusedCardBase(int cost, CardType type)
-        : base(cost, type, CardRarity.Common, TargetType.AnyEnemy, false)
+        : base(cost, type, CardRarity.Common, TargetType.Self, false)
     {
     }
+
+    /// <summary>
+    /// 融合卡的指向方式由材料决定（见 <see cref="FusionMath.ResolveTarget"/>）：
+    /// 材料里有单体攻击牌就保留"选一个敌人"，有全体牌就是"全体敌人"，都没有就是"对自己"、直接打出。
+    /// 这个值只存在于实例上，所以不进 state（模板永远给 Self，落卡时由工厂改写）。
+    /// </summary>
+    private TargetType _fusedTarget = TargetType.Self;
+
+    public TargetType FusedTarget
+    {
+        get => _fusedTarget;
+        set => _fusedTarget = value;
+    }
+
+    public override TargetType TargetType => _fusedTarget;
 
 
     /// <summary>这张卡当前的融合数据：优先读实例弱表，读不到再回落 state。</summary>
@@ -140,6 +159,17 @@ public abstract class FusedCardBase : ModCardTemplate
         (CardKeyword.Retain, 1 << 3),
     ];
 
+    /// <summary>state 里只存数字，这里还原成枚举；0 表示老存档没存过，按卡牌类型兜底（攻击→选敌，其余→自己）。</summary>
+    private TargetType DecodeTarget(int raw)
+    {
+        if (raw != 0)
+        {
+            return (TargetType)raw;
+        }
+
+        return Type == CardType.Attack ? TargetType.AnyEnemy : TargetType.Self;
+    }
+
     /// <summary>把状态里记录的结构词条补挂到这张卡上。幂等，构造后与读档后都可以调用。</summary>
     public void ApplyInheritedKeywords()
     {
@@ -171,6 +201,9 @@ public abstract class FusedCardBase : ModCardTemplate
         FusedKeywordMask.Set(target, meta.KeywordMask);
         FusedMaterials.Set(target, meta.Materials);
         FusedRarityValue.Set(target, meta.Rarity);
+
+        // 指向方式跟实例走，clone 也要带上，否则防御类融合卡进战斗后又变成"必须选敌人"。
+        target.FusedTarget = FusedTarget;
 
         // SavedAttachedState 在 clone 上的写入实测会被引擎盖掉，运行时以这张弱表为准。
         AttachMeta(target, meta);
@@ -204,6 +237,9 @@ public abstract class FusedCardBase : ModCardTemplate
         // 读档后的实例没有弱表条目：把 state 读一遍挂进去，之后（含 clone）都走弱表。
         AttachMeta(this, ReadMeta());
 
+        // 指向方式只在实例上，读档时必须从 state 还原，否则攻击类融合卡读档后变成"对自己"、打不出伤害。
+        _fusedTarget = DecodeTarget(FusedTargetValue.GetValueOrDefault(this));
+
         RefreshDynamicVars();
 
         // 词条是运行时挂上去的，读档后需要按掩码补回（AddKeyword 幂等）。
@@ -227,14 +263,18 @@ public abstract class FusedCardBase : ModCardTemplate
         }
 
         Entry.Logger.Info(
-            $"[Fusion] play {Id.Entry}: damage={damage}, block={block}, hasTarget={cardPlay.Target != null}");
+            $"[Fusion] play {Id.Entry}: damage={damage}, block={block}, targetType={TargetType}, hasTarget={cardPlay.Target != null}");
 
-        if (damage > 0 && cardPlay.Target is { } target)
+        if (damage > 0)
         {
-            await DamageCmd.Attack(damage)
-                .FromCard(this, cardPlay)
-                .Targeting(target)
-                .Execute(choiceContext);
+            AttackCommand attack = DamageCmd.Attack(damage).FromCard(this, cardPlay);
+            attack = TargetType switch
+            {
+                TargetType.AllEnemies => attack.TargetingAllOpponents(Owner.Creature.CombatState),
+                TargetType.AnyEnemy when cardPlay.Target is { } single => attack.Targeting(single),
+                _ => attack,
+            };
+            await attack.Execute(choiceContext);
         }
 
         if (block > 0)
