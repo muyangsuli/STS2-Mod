@@ -37,8 +37,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- 基础库：RitsuLib（NuGet，跟踪最新版本）。GeneratePathProperty 供其构建逻辑/清单版本同步使用 -->
-        <PackageReference Include="STS2.RitsuLib" Version="*" GeneratePathProperty="true"/>
+        <!-- 基础库：RitsuLib（NuGet，版本锁定；升级时改这里并跑一遍读档回归）。GeneratePathProperty 供其构建逻辑/清单版本同步使用 -->
+        <PackageReference Include="STS2.RitsuLib" Version="0.6.18" GeneratePathProperty="true"/>
         <AdditionalFiles Include="STS2Mod/localization/**/*.json"/>
     </ItemGroup>
 
