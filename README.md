@@ -4,6 +4,7 @@ Slay the Spire 2 内容 Mod 开发仓库（基于 [Alchyr.Sts2.Templates](https:
 
 ## 文档
 
+- [HANDOFF.md](HANDOFF.md) — **交接文档**：已完成/待办/踩坑/调试流程，接手先看这份
 - [DEV.md](DEV.md) — 开发文档 v0.1：火堆融合 Mod 落地指南（技术路线、API 验证清单）
 - [DESIGN.md](DESIGN.md) — 设计文档 v0.2：玩法与数值设计
 
@@ -11,7 +12,7 @@ Slay the Spire 2 内容 Mod 开发仓库（基于 [Alchyr.Sts2.Templates](https:
 
 | 组件 | 版本 | 说明 |
 |---|---|---|
-| 游戏 | **v0.114.0** | 两人必须一致，否则引用的 `sts2.dll` 不同会导致编译/运行不一致 |
+| 游戏 | **v0.115.0** | 两人必须一致，否则引用的 `sts2.dll` 不同会导致编译/运行不一致 |
 | .NET SDK | 9.0.x | `dotnet --version` 应为 9.x |
 | Godot | **4.5.1 mono**（或 MegaDot） | 只有导出 `.pck` 时才需要；普通编译不需要 |
 | RitsuLib | v0.6.18 | 游戏运行时依赖；`dotnet build` 时由 NuGet 包自动部署到 `mods\STS2-RitsuLib\`（也可从 Steam 创意工坊订阅） |
