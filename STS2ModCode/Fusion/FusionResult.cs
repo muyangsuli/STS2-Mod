@@ -14,4 +14,6 @@ public sealed record FusionResult(
     FusionEnchant Enchant = FusionEnchant.None,
     int NextPity = 0,
     TargetType Target = TargetType.Self,
-    FusionEffects Effects = default);
+    FusionEffects Effects = default,
+    int HitCount = 1,
+    FusionRules Rules = default);

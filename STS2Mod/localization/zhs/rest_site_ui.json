@@ -1,5 +1,5 @@
 {
   "OPTION_FUSION.name": "融合",
-  "OPTION_FUSION.description": "选择两张牌，把它们融合成一张新牌。每个火堆限一次。易伤/虚弱/力量/敏捷/抽牌/能量会继承，其它特殊效果不继承。",
-  "OPTION_FUSION.descriptionDisabled": "牌组里至少要有两张可移除的牌，且每个火堆只能融合一次。"
+  "OPTION_FUSION.description": "每个火堆可融合两张牌一次。继承消耗、虚无、固有和保留。材料抽牌优先。蓝、金牌随机获得一个适用的原版附魔。固定伤害混合单段与多段、单体与群体时各减半一次。动态伤害按卡面公式计算。",
+  "OPTION_FUSION.descriptionDisabled": "每个火堆限融合一次。需要两张已支持、可移除且无附魔的原版铁甲战士攻击牌或技能牌。融合牌不能再次融合。"
 }

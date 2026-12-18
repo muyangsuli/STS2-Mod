@@ -2,6 +2,7 @@ using System;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Commands.Builders;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
@@ -16,13 +17,15 @@ namespace STS2Mod.Fusion;
 
 /// <summary>
 /// 所有融合卡的基类。
-/// 数值不写在类里，而是挂在实例上的 <see cref="SavedAttachedState{TModel,TValue}"/>：
-/// 这样两个整数就能随存档一起序列化，读档后卡面数值不变（M3 的存档往返验证点）。
+/// 通过 <see cref="SavedAttachedState{TModel,TValue}"/> 保存融合结果，战斗克隆使用同一份不可变数据。
 /// </summary>
 public abstract class FusedCardBase : ModCardTemplate
 {
-    /// <summary>融合卡的伤害（保存在卡牌实例上）。</summary>
+    /// <summary>每段的固定伤害部分。动态项和动态折半标记另存于 FusedRuleValue。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedDamage = new("sts2mod_fused_damage");
+
+    /// <summary>没有这个字段的旧卡保持原来的一段伤害，不按材料重新推算。</summary>
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedHitCount = new("sts2mod_fused_hit_count");
 
     /// <summary>融合卡的格挡（保存在卡牌实例上）。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedBlock = new("sts2mod_fused_block");
@@ -39,23 +42,21 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>指向方式（0 未知 / 1 自己 / 2 单体敌人 / 3 全体敌人），存档后要靠它还原"要不要选目标"。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedTargetValue = new("sts2mod_fused_target");
 
-    /// <summary>从材料继承的状态类效果（易伤/虚弱/力量/敏捷，各占 6 bit）。</summary>
+    /// <summary>从材料继承的即时效果，保留原存档的打包方式。</summary>
     public static readonly SavedAttachedState<FusedCardBase, int> FusedEffectValue = new("sts2mod_fused_effects");
 
+    public static readonly SavedAttachedState<FusedCardBase, int> FusedRuleValue = new("sts2mod_fused_rules");
 
-
-    /// <summary>
-    /// 一份融合卡的完整运行时数据。战斗里抽到的牌是引擎 clone 出来的新实例，
-    /// <see cref="SavedAttachedState{TModel,TValue}"/> 能不能跟过去取决于 clone 时机（实测常常跟不上），
-    /// 所以运行时一律以这张按实例挂的弱表为准，存档序列化才用 SavedAttachedState。
-    /// </summary>
+    /// <summary>牌组实例和战斗克隆共享的融合数值。</summary>
     public sealed record FusionMetaData(
         int Damage,
         int Block,
         int KeywordMask,
         string Materials,
         int Rarity,
-        FusionEffects Effects = default);
+        FusionEffects Effects = default,
+        int HitCount = 1,
+        FusionRules Rules = default);
 
     /// <summary>
     /// 融合数据挂在实例字段上：引擎的 MutableClone 走的是 MemberwiseClone（浅拷贝），
@@ -84,10 +85,10 @@ public abstract class FusedCardBase : ModCardTemplate
     {
         string materials = FusedMaterials.GetValueOrDefault(this) ?? string.Empty;
         FusionEffects effects = FusionEffects.Unpack(FusedEffectValue.GetValueOrDefault(this));
+        int hitCount = FusedHitCount.GetValueOrDefault(this);
 
-        // 老存档（效果继承上线前融合的卡）效果位是 0：按材料名找回材料卡，补算一次并写回，
-        // 这样"挑衅+防御"这类旧卡不用重新融合就能拿到易伤。
-        if (effects.IsEmpty && materials.Length > 0)
+        // 旧存档的缺失整数字段也可能被读成 0。仅无段数的旧卡沿用材料名回填，避免新卡凭空获得效果。
+        if (hitCount == 0 && effects.IsEmpty && materials.Length > 0)
         {
             effects = FusionEffects.OfMaterials(materials);
             if (!effects.IsEmpty)
@@ -102,7 +103,9 @@ public abstract class FusedCardBase : ModCardTemplate
             FusedKeywordMask.GetValueOrDefault(this),
             materials,
             FusedRarityValue.GetValueOrDefault(this),
-            effects);
+            effects,
+            Math.Max(1, hitCount),
+            FusionRules.Unpack(FusedRuleValue.GetValueOrDefault(this)));
     }
 
     protected FusedCardBase(int cost, CardType type)
@@ -113,7 +116,7 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>
     /// 融合卡的指向方式由材料决定（见 <see cref="FusionMath.ResolveTarget"/>）：
     /// 材料里有单体攻击牌就保留"选一个敌人"，有全体牌就是"全体敌人"，都没有就是"对自己"、直接打出。
-    /// 这个值只存在于实例上，所以不进 state（模板永远给 Self，落卡时由工厂改写）。
+    /// 模板默认为 Self；落卡、克隆和读档时恢复实例指向。
     /// </summary>
     private TargetType _fusedTarget = TargetType.Self;
 
@@ -125,13 +128,23 @@ public abstract class FusedCardBase : ModCardTemplate
 
     public override TargetType TargetType => _fusedTarget;
 
+    // 模板可能已缓存空标签。实例按融合数据读取，避免向模板或其他克隆写入标签。
+    public override IEnumerable<CardTag> Tags => _metaData?.Rules.IsStrike == true
+        ? base.Tags.Union([CardTag.Strike]) : base.Tags;
 
-    /// <summary>这张卡当前的融合数据：优先读实例弱表，读不到再回落 state。</summary>
+    protected override bool ShouldGlowGoldInternal => _metaData?.Rules is { } rules &&
+        ((rules.ExhaustRequired > 0 && rules.CanAttack(this)) || rules.HasExtraBlock(this));
+
+    /// <summary>优先读实例字段，读不到再回落存档状态。</summary>
     public FusionMetaData CurrentMeta => TryGetMeta(this, out FusionMetaData? meta) && meta is not null ? meta : ReadMeta();
 
     public int DamageValue => CurrentMeta.Damage;
 
+    public int HitCountValue => CurrentMeta.HitCount;
+
     public int BlockValue => CurrentMeta.Block;
+
+    public override bool GainsBlock => BlockValue > 0;
 
     public FusionEffects EffectsValue => CurrentMeta.Effects;
 
@@ -140,8 +153,6 @@ public abstract class FusedCardBase : ModCardTemplate
 
     /// <summary>稀有度档位；控制台召唤的无状态卡是白卡。</summary>
     public FusionRarity RarityLevel => (FusionRarity)CurrentMeta.Rarity;
-
-
 
     /// <summary>卡框颜色由 <see cref="CardModel.Rarity"/> 决定，覆写后金卡自动带金框。</summary>
     public override CardRarity Rarity => RarityLevel switch
@@ -152,7 +163,7 @@ public abstract class FusedCardBase : ModCardTemplate
     };
 
     /// <summary>
-    /// 动态卡名：正常融合出来的卡显示「融合·打击+防御」，有附加效果时再补一段，如「·凶暴」；
+    /// 动态卡名：正常融合出来的卡显示「融合·打击+防御」；
     /// 没有材料信息时（图鉴里的原型卡 / 控制台召唤）回退到本地化表里的固定名。
     /// </summary>
     public override string Title
@@ -164,14 +175,18 @@ public abstract class FusedCardBase : ModCardTemplate
                 return base.Title;
             }
 
-            return $"融合·{MaterialNames}";
+            LocString title = new("cards", "STS2_MOD_FUSION_TITLE");
+            title.Add("Materials", MaterialNames);
+            return title.GetFormattedText();
         }
     }
 
     protected override IEnumerable<DynamicVar> CanonicalVars =>
     [
-        new DamageVar(DamageValue, ValueProp.Move),
+        new FusionDamageVar(DamageValue),
+        new HitCountVar(HitCountValue),
         new BlockVar(BlockValue, ValueProp.Move),
+        new BlockVar("EyeBlock", CurrentMeta.Rules.ExtraBlock, ValueProp.Move),
     ];
 
     /// <summary>关键词位掩码与游戏词条的对应关系（与 <see cref="FusionMath"/> 的继承规则保持一致）。</summary>
@@ -197,7 +212,7 @@ public abstract class FusedCardBase : ModCardTemplate
     /// <summary>把状态里记录的结构词条补挂到这张卡上。幂等，构造后与读档后都可以调用。</summary>
     public void ApplyInheritedKeywords()
     {
-        int mask = FusedKeywordMask.GetValueOrDefault(this);
+        int mask = CurrentMeta.KeywordMask;
         if (mask == 0)
         {
             return;
@@ -215,42 +230,49 @@ public abstract class FusedCardBase : ModCardTemplate
     public override CardAssetProfile AssetProfile => new(
         PortraitPath: $"{Entry.ResPath}/images/card_portraits/{(Type == CardType.Attack ? "fused_attack" : "fused_skill")}.png");
 
-    /// <summary>把这张卡的数值/词条/材料名/稀有度复制到另一份实例（战斗里的 clone 用）。</summary>
+    /// <summary>新卡与克隆走同一个写入入口，避免只复制卡面数值而遗漏指向或状态。</summary>
+    internal void SetFusionState(FusionMetaData meta, TargetType target)
+    {
+        FusedDamage.Set(this, meta.Damage);
+        FusedHitCount.Set(this, meta.HitCount);
+        FusedBlock.Set(this, meta.Block);
+        FusedKeywordMask.Set(this, meta.KeywordMask);
+        FusedMaterials.Set(this, meta.Materials);
+        FusedRarityValue.Set(this, meta.Rarity);
+        FusedEffectValue.Set(this, meta.Effects.Pack());
+        FusedRuleValue.Set(this, meta.Rules.Pack());
+        FusedTargetValue.Set(this, (int)target);
+        RestoreFusionState(meta, target);
+    }
+
     public void CopyStateTo(FusedCardBase target)
     {
-        FusionMetaData meta = CurrentMeta;
+        // 由空白模板创建新卡时，数据由工厂或读档填充，不提前用默认值占用存档字段。
+        if (!IsCanonical)
+        {
+            target.SetFusionState(CurrentMeta, FusedTarget);
+        }
+    }
 
-        FusedDamage.Set(target, meta.Damage);
-        FusedBlock.Set(target, meta.Block);
-        FusedKeywordMask.Set(target, meta.KeywordMask);
-        FusedMaterials.Set(target, meta.Materials);
-        FusedRarityValue.Set(target, meta.Rarity);
-
-        // 指向方式跟实例走，clone 也要带上，否则防御类融合卡进战斗后又变成"必须选敌人"。
-        target.FusedTarget = FusedTarget;
-
-        // SavedAttachedState 在 clone 上的写入实测会被引擎盖掉，运行时以这张弱表为准。
-        AttachMeta(target, meta);
-        target.RefreshDynamicVars();
-        target.ApplyInheritedKeywords();
+    private void RestoreFusionState(FusionMetaData meta, TargetType target)
+    {
+        AttachMeta(this, meta);
+        FusedTarget = target;
+        RefreshDynamicVars();
+        ApplyInheritedKeywords();
     }
 
     /// <summary>按 state 重刷 DynamicVars（构造后、克隆后、读档后都要调）。</summary>
     public void RefreshDynamicVars()
     {
-        if (DynamicVars.TryGetValue(DamageVar.defaultName, out DynamicVar? damage))
-        {
-            damage.BaseValue = DamageValue;
-        }
-
-        if (DynamicVars.TryGetValue(BlockVar.defaultName, out DynamicVar? block))
-        {
-            block.BaseValue = BlockValue;
-        }
+        DynamicVars.Damage.BaseValue = DamageValue;
+        DynamicVars.HitCount.BaseValue = HitCountValue;
+        DynamicVars.Block.BaseValue = BlockValue;
+        DynamicVars["EyeBlock"].BaseValue = CurrentMeta.Rules.ExtraBlock;
     }
 
     /// <summary>
-    /// 读档时机：<c>CardModel.FromSerializable</c> 会先把 <c>SavedProperties</c>（含我们的两个 int）填回实例，
+    /// 读档时机：<c>CardModel.FromSerializable</c> 会先把 <c>SavedProperties</c> 填回实例，
     /// 再调用这里。DynamicVars 早在这之前就按 0 建好了，所以必须在这里把 BaseValue 再刷一遍，
     /// 否则读档后卡面显示「造成 0 点伤害」（实测踩过）。
     /// </summary>
@@ -258,27 +280,22 @@ public abstract class FusedCardBase : ModCardTemplate
     {
         base.AfterDeserialized();
 
-        // 读档后的实例没有弱表条目：把 state 读一遍挂进去，之后（含 clone）都走弱表。
-        AttachMeta(this, ReadMeta());
-
-        // 指向方式只在实例上，读档时必须从 state 还原，否则攻击类融合卡读档后变成"对自己"、打不出伤害。
-        _fusedTarget = DecodeTarget(FusedTargetValue.GetValueOrDefault(this));
-
-        RefreshDynamicVars();
-
-        // 词条是运行时挂上去的，读档后需要按掩码补回（AddKeyword 幂等）。
-        ApplyInheritedKeywords();
+        RestoreFusionState(ReadMeta(), DecodeTarget(FusedTargetValue.GetValueOrDefault(this)));
     }
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
-        // 进战斗后手上这张是 clone：DynamicVars 会被一起复制（卡面因此显示正确），
-        // 但 SavedAttachedState 不随 clone 走，直接读 DamageValue/BlockValue 会拿到 0。
-        // 所以结算以 DynamicVars 为准，state 只当兜底（读档时 AfterDeserialized 会把 state 刷进 DynamicVars）。
+        // 兼容仅有动态变量的旧战斗克隆。战斗预览值含力量与附魔，不能回填到基础值里。
         int damage = Math.Max(DamageValue, (int)DynamicVars.Damage.BaseValue);
         int block = Math.Max(BlockValue, (int)DynamicVars.Block.BaseValue);
 
-        if (damage <= 0 && block <= 0)
+        int hitCount = DynamicVars.HitCount.IntValue;
+        FusionEffects effects = EffectsValue;
+        // 自动打出的牌可能暂时不在战斗牌堆中，此时仍可通过持有者找到同一场战斗。
+        var combat = CombatState ?? Owner.Creature.CombatState;
+        FusionRules rules = CurrentMeta.Rules;
+        bool hasAttack = damage > 0 || rules.Scales;
+        if (!hasAttack && block <= 0 && effects.IsEmpty)
         {
             // 旧版本（M2 早期）融合出来的卡没有数值：那时 DynamicVars 还没刷、state 写成了 0/0。
             // 这种卡打出去什么也不会发生，日志里留一条，免得以为是"没伤害"的 bug。
@@ -287,27 +304,63 @@ public abstract class FusedCardBase : ModCardTemplate
         }
 
         Entry.Logger.Info(
-            $"[Fusion] play {Id.Entry}: damage={damage}, block={block}, targetType={TargetType}, hasTarget={cardPlay.Target != null}");
+            $"[Fusion] play {Id.Entry}: damage={damage}, hits={hitCount}, block={block}, targetType={TargetType}, hasTarget={cardPlay.Target != null}");
 
-        if (damage > 0)
+        // 先验证目标，避免无效攻击也获得抽牌。此处还不能读取动态伤害。
+        if (hasAttack && !(TargetType == TargetType.AllEnemies && combat is not null
+            || TargetType == TargetType.AnyEnemy && cardPlay.Target is not null))
         {
-            AttackCommand attack = DamageCmd.Attack(damage).FromCard(this, cardPlay);
-            attack = TargetType switch
+            Entry.Logger.Warn($"[Fusion] {Id.Entry} 缺少攻击目标，取消结算。");
+            return;
+        }
+
+        // 仅材料自带的抽牌在这里优先执行。附魔由原版处理，所有打出与附魔结算完再移牌。
+        if (effects.Draw > 0)
+        {
+            await CardPileCmd.Draw(choiceContext, effects.Draw, Owner);
+        }
+
+        if (Owner.Creature.IsDead)
+        {
+            return;
+        }
+
+        // 每次打出只在抽牌后取一次快照。契约终结未达标时跳过攻击，零格挡仍产生有效命中。
+        bool extraBlock = rules.HasExtraBlock(this);
+        if (hasAttack && rules.CanAttack(this))
+        {
+            int amount = rules.Damage(this, damage, cardPlay.Target);
+            AttackCommand attack = DamageCmd.Attack(amount).WithHitCount(hitCount).FromCard(this, cardPlay);
+            if (TargetType == TargetType.AllEnemies)
             {
-                TargetType.AllEnemies => attack.TargetingAllOpponents(Owner.Creature.CombatState),
-                TargetType.AnyEnemy when cardPlay.Target is { } single => attack.Targeting(single),
-                _ => attack,
-            };
-            await attack.Execute(choiceContext);
+                attack.TargetingAllOpponents(combat!);
+            }
+            else
+            {
+                attack.Targeting(cardPlay.Target!);
+            }
+
+            if (rules.PerVulnerable > 0 && TargetType == TargetType.AllEnemies)
+            {
+                var snapshot = combat!.HittableEnemies.ToDictionary(enemy => enemy, enemy => rules.Damage(this, damage, enemy));
+                await FusionTargetDamage.Execute(cardPlay, snapshot, () => attack.Execute(choiceContext));
+            }
+            else
+            {
+                await attack.Execute(choiceContext);
+            }
         }
 
         if (block > 0)
         {
             await CreatureCmd.GainBlock(Owner.Creature, DynamicVars.Block, cardPlay);
+            if (extraBlock)
+            {
+                // 只重复邪眼提供的部分，让两次格挡分别受到敏捷和附魔修正。
+                await CreatureCmd.GainBlock(Owner.Creature, (BlockVar)DynamicVars["EyeBlock"], cardPlay);
+            }
         }
 
-        // 状态类效果：从材料继承（易伤/虚弱 打给目标，力量/敏捷 加给自己）。
-        FusionEffects effects = EffectsValue;
         if (!effects.IsEmpty)
         {
             Entry.Logger.Info($"[Fusion] effects {Id.Entry}: vuln={effects.Vulnerable}, weak={effects.Weak}, " +
@@ -316,11 +369,6 @@ public abstract class FusedCardBase : ModCardTemplate
             if (effects.Strength > 0)
             {
                 await PowerCmd.Apply<StrengthPower>(choiceContext, Owner.Creature, effects.Strength, Owner.Creature, this);
-            }
-
-            if (effects.Draw > 0)
-            {
-                await CardPileCmd.Draw(choiceContext, effects.Draw, Owner);
             }
 
             if (effects.Energy > 0)
@@ -333,27 +381,48 @@ public abstract class FusedCardBase : ModCardTemplate
                 await PowerCmd.Apply<DexterityPower>(choiceContext, Owner.Creature, effects.Dexterity, Owner.Creature, this);
             }
 
-            if (effects.Vulnerable > 0 && cardPlay.Target is { } vulnerableTarget)
+            // 上勾拳先虚弱再易伤；群攻没有单一 Target，攻击结束后只给仍可命中的敌人各施加一次。
+            if (effects.Weak > 0 || effects.Vulnerable > 0)
             {
-                await PowerCmd.Apply<VulnerablePower>(choiceContext, vulnerableTarget, effects.Vulnerable, Owner.Creature, this);
-            }
+                IEnumerable<Creature> targets = TargetType switch
+                {
+                    TargetType.AllEnemies => combat?.HittableEnemies.ToArray() ?? [],
+                    TargetType.AnyEnemy when cardPlay.Target is { } enemy => [enemy],
+                    _ => [],
+                };
+                if (effects.Weak > 0)
+                {
+                    await PowerCmd.Apply<WeakPower>(choiceContext, targets, effects.Weak, Owner.Creature, this);
+                }
 
-            if (effects.Weak > 0 && cardPlay.Target is { } weakTarget)
-            {
-                await PowerCmd.Apply<WeakPower>(choiceContext, weakTarget, effects.Weak, Owner.Creature, this);
+                if (effects.Vulnerable > 0)
+                {
+                    await PowerCmd.Apply<VulnerablePower>(choiceContext, targets, effects.Vulnerable, Owner.Creature, this);
+                }
             }
         }
     }
 
     /// <summary>
-    /// 描述模板末尾留了 <c>{EffectLine}</c> 占位：这里把"易伤/力量"等状态效果拼进去。
-    /// 没有效果时填空串，模板前半句照常显示。
+    /// 卡面按结算顺序将抽牌放在伤害和格挡之前，其他状态放在末尾。
     /// </summary>
     protected override void AddExtraArgsToDescription(LocString description)
     {
         base.AddExtraArgsToDescription(description);
-        string line = EffectsValue.ToDescriptionLine();
-        description.Add("EffectLine", line);
+        bool allEnemies = TargetType == TargetType.AllEnemies;
+        description.Add("AllEnemies", allEnemies);
+        description.Add("MultiHit", DynamicVars.HitCount.PreviewValue > 1);
+        var rules = CurrentMeta.Rules;
+        if (Type == CardType.Attack)
+        {
+            description.Add("DamageText", ((FusionDamageVar)DynamicVars.Damage).DamageText(this));
+            description.Add("HasThreshold", rules.ExhaustRequired > 0);
+            description.Add("Threshold", rules.ExhaustRequired);
+            description.Add("Locked", rules.ExhaustRequired > 0 && Pile?.Type == PileType.Hand && !rules.CanAttack(this));
+        }
+        description.Add("HasEye", rules.ExtraBlock > 0);
+        var (drawLine, effectLine) = EffectsValue.DescriptionParts(allEnemies, Type == CardType.Attack || GainsBlock);
+        description.Add("DrawLine", drawLine);
+        description.Add("EffectLine", effectLine);
     }
-
 }

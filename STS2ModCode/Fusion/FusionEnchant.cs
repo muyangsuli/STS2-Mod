@@ -36,18 +36,36 @@ public enum FusionEnchant
 
     /// <summary>活力：伤害 +Amount，只生效一次。</summary>
     Vigorous,
+
+    // 新增项追加在末尾，保持旧调试编号不变。灵魂之力会移除消耗，故不纳入。
+    Nimble,
+    PerfectFit,
+    Inky,
+    Sown,
+    SlumberingEssence,
+    Slither,
+    Glam,
+    Imbued,
+    Clone,
+    RoyallyApproved,
 }
 
 /// <summary>把原版附魔按稀有度池子挂到融合卡上。</summary>
 public static class FusionEnchantments
 {
-    /// <summary>蓝卡池：只做小幅增强。</summary>
+    /// <summary>蓝卡池包含数值、抽牌、费用和洗牌效果。</summary>
     public static readonly (FusionEnchant Kind, int Amount)[] BluePool =
     [
         (FusionEnchant.Sharp, 3),
         (FusionEnchant.Adroit, 3),
         (FusionEnchant.Swift, 1),
         (FusionEnchant.Steady, 1),
+        (FusionEnchant.Nimble, 3),
+        (FusionEnchant.PerfectFit, 1),
+        (FusionEnchant.Inky, 1),
+        (FusionEnchant.Sown, 1),
+        (FusionEnchant.SlumberingEssence, 1),
+        (FusionEnchant.Slither, 1),
     ];
 
     /// <summary>金卡池：明显改变打法。</summary>
@@ -57,6 +75,10 @@ public static class FusionEnchantments
         (FusionEnchant.Corrupted, 1),
         (FusionEnchant.Momentum, 3),
         (FusionEnchant.Vigorous, 4),
+        (FusionEnchant.Glam, 1),
+        (FusionEnchant.Imbued, 1),
+        (FusionEnchant.Clone, 4),
+        (FusionEnchant.RoyallyApproved, 1),
     ];
 
     /// <summary>某一档可用的附魔池；白卡为空（白卡就是纯数值，不加附魔）。</summary>
@@ -67,51 +89,56 @@ public static class FusionEnchantments
         _ => Array.Empty<(FusionEnchant, int)>(),
     };
 
-    /// <summary>
-    /// 给一张卡随机挂一个该档位的原版附魔。会跳过 <see cref="EnchantmentModel.CanEnchant"/> 不通过的候选
-    /// （例如技能牌吃不到「锋利」「本能」），一个都不合适就返回 <see cref="FusionEnchant.None"/>。
-    /// </summary>
-    /// <param name="forced">调试用：强制某个附魔（来自 fusytest.txt）。</param>
+    /// <summary>先检查原版条件，再排除没有作用目标或与继承词条完全重复的附魔。</summary>
+    public static bool CanApply(CardModel card, FusionEnchant kind)
+    {
+        if (card.Enchantment is not null || ModelFor(kind)?.CanEnchant(card) != true)
+        {
+            return false;
+        }
+
+        return kind switch
+        {
+            FusionEnchant.Inky => card.TargetType is TargetType.AnyEnemy or TargetType.AllEnemies,
+            FusionEnchant.SlumberingEssence => FusionMath.CostOf(card) > 0,
+            FusionEnchant.Steady => !card.Keywords.Contains(CardKeyword.Retain),
+            FusionEnchant.RoyallyApproved => !card.Keywords.Contains(CardKeyword.Innate)
+                || !card.Keywords.Contains(CardKeyword.Retain),
+            _ => true,
+        };
+    }
+
+    /// <summary>只在本档合格附魔中等概率选一次。调试指定也必须满足相同条件。</summary>
     public static FusionEnchant Apply(
         CardModel card,
         FusionRarity rarity,
         Random rng,
         FusionEnchant? forced = null)
     {
-        List<(FusionEnchant Kind, int Amount)> pool = PoolFor(rarity).ToList();
-        if (pool.Count == 0)
+        if (rarity == FusionRarity.Common)
         {
             return FusionEnchant.None;
         }
 
-        if (forced is { } forcedKind && forcedKind != FusionEnchant.None)
+        var eligible = PoolFor(rarity).Where(item => CanApply(card, item.Kind)).ToArray();
+        if (eligible.Length == 0)
         {
-            int amount = pool.FirstOrDefault(p => p.Kind == forcedKind).Amount;
-            pool = [(forcedKind, amount <= 0 ? 1 : amount)];
+            throw new InvalidOperationException($"融合牌 {card.Id.Entry} 在 {rarity} 档没有适用的附魔");
         }
 
-        Shuffle(pool, rng);
-
-        foreach ((FusionEnchant kind, int amount) in pool)
+        var selected = eligible.FirstOrDefault(item => item.Kind == forced);
+        if (selected.Kind == FusionEnchant.None)
         {
-            EnchantmentModel? enchantment = Create(kind);
-            if (enchantment is null || !enchantment.CanEnchant(card))
+            if (forced is not null and not FusionEnchant.None)
             {
-                continue;
+                Entry.Logger.Warn($"[Fusion] {forced} 不适用于 {rarity} 档的 {card.Id.Entry}，改为档内随机");
             }
-
-            try
-            {
-                CardCmd.Enchant(enchantment, card, amount);
-                return kind;
-            }
-            catch (Exception ex)
-            {
-                Entry.Logger.Warn($"[Fusion] enchant {kind} on {card.Id.Entry} failed: {ex.Message}");
-            }
+            selected = eligible[rng.Next(eligible.Length)];
         }
 
-        return FusionEnchant.None;
+        // 仅对选中的原版模型创建实例。挂载失败时由工厂撤销成品，避免在半完成的卡上重试。
+        CardCmd.Enchant(ModelFor(selected.Kind)!.ToMutable(), card, selected.Amount);
+        return selected.Kind;
     }
 
     /// <summary>当前附魔的本地化名（日志用）；缺表时回退到枚举名。</summary>
@@ -124,33 +151,34 @@ public static class FusionEnchantments
 
         try
         {
-            return Create(kind)?.Title.GetFormattedText() ?? kind.ToString();
+            return ModelFor(kind)?.Title.GetFormattedText() ?? kind.ToString();
         }
         catch (Exception)
         {
             return kind.ToString();
         }
     }
-    private static void Shuffle(List<(FusionEnchant Kind, int Amount)> pool, Random rng)
-    {
-        for (int i = pool.Count - 1; i > 0; i--)
-        {
-            int j = rng.Next(i + 1);
-            (pool[i], pool[j]) = (pool[j], pool[i]);
-        }
-    }
 
-    /// <summary>按枚举建一个可变的原版附魔实例。</summary>
-    private static EnchantmentModel? Create(FusionEnchant kind) => kind switch
+    private static EnchantmentModel? ModelFor(FusionEnchant kind) => kind switch
     {
-        FusionEnchant.Sharp => ModelDb.Enchantment<Sharp>().ToMutable(),
-        FusionEnchant.Adroit => ModelDb.Enchantment<Adroit>().ToMutable(),
-        FusionEnchant.Swift => ModelDb.Enchantment<Swift>().ToMutable(),
-        FusionEnchant.Steady => ModelDb.Enchantment<Steady>().ToMutable(),
-        FusionEnchant.Instinct => ModelDb.Enchantment<Instinct>().ToMutable(),
-        FusionEnchant.Corrupted => ModelDb.Enchantment<Corrupted>().ToMutable(),
-        FusionEnchant.Momentum => ModelDb.Enchantment<Momentum>().ToMutable(),
-        FusionEnchant.Vigorous => ModelDb.Enchantment<Vigorous>().ToMutable(),
+        FusionEnchant.Sharp => ModelDb.Enchantment<Sharp>(),
+        FusionEnchant.Adroit => ModelDb.Enchantment<Adroit>(),
+        FusionEnchant.Swift => ModelDb.Enchantment<Swift>(),
+        FusionEnchant.Steady => ModelDb.Enchantment<Steady>(),
+        FusionEnchant.Instinct => ModelDb.Enchantment<Instinct>(),
+        FusionEnchant.Corrupted => ModelDb.Enchantment<Corrupted>(),
+        FusionEnchant.Momentum => ModelDb.Enchantment<Momentum>(),
+        FusionEnchant.Vigorous => ModelDb.Enchantment<Vigorous>(),
+        FusionEnchant.Nimble => ModelDb.Enchantment<Nimble>(),
+        FusionEnchant.PerfectFit => ModelDb.Enchantment<PerfectFit>(),
+        FusionEnchant.Inky => ModelDb.Enchantment<Inky>(),
+        FusionEnchant.Sown => ModelDb.Enchantment<Sown>(),
+        FusionEnchant.SlumberingEssence => ModelDb.Enchantment<SlumberingEssence>(),
+        FusionEnchant.Slither => ModelDb.Enchantment<Slither>(),
+        FusionEnchant.Glam => ModelDb.Enchantment<Glam>(),
+        FusionEnchant.Imbued => ModelDb.Enchantment<Imbued>(),
+        FusionEnchant.Clone => ModelDb.Enchantment<Clone>(),
+        FusionEnchant.RoyallyApproved => ModelDb.Enchantment<RoyallyApproved>(),
         _ => null,
     };
 }

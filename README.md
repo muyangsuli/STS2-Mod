@@ -4,7 +4,7 @@ Slay the Spire 2 内容 Mod 开发仓库（基于 [Alchyr.Sts2.Templates](https:
 
 ## 文档
 
-- [HANDOFF.md](HANDOFF.md) — **交接文档**：已完成/待办/踩坑/调试流程，接手先看这份
+- [HANDOFF.md](HANDOFF.md) — **当前融合规则、支持材料、数值样例、存档与调试流程**，接手先看这份
 - [DEV.md](DEV.md) — 开发文档 v0.1：火堆融合 Mod 落地指南（技术路线、API 验证清单）
 - [DESIGN.md](DESIGN.md) — 设计文档 v0.2：玩法与数值设计
 
@@ -47,9 +47,9 @@ RitsuLib 通过 NuGet 包 `STS2.RitsuLib` 引入，构建时自动部署到游�
 dotnet build
 ```
 
-构建成功后会**自动**把 `STS2Mod.dll` / `STS2Mod.json` / `.pdb` 复制到游戏的 `mods\STS2Mod\`，直接启动游戏即可（游戏内 Mods 列表里启用本 Mod 和 RitsuLib）。
+构建成功后会**自动**把 `STS2Mod.dll` / `STS2Mod.json` / `.pdb` 复制到游戏的 `mods\STS2Mod\`。本次融合更新包含新的描述变量和本地化键，首次安装或从旧版升级时请同步发布配套的 `.pck`。
 
-## 打包 pck（改了图片 / 本地化 / 场景后才需要）
+## 打包 pck（首次安装或资源有变化时）
 
 ```
 dotnet publish

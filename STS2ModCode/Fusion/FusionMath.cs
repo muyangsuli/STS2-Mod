@@ -1,26 +1,16 @@
 using System;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
 
 namespace STS2Mod.Fusion;
 
 /// <summary>
-/// 融合计算器。纯函数：输入两张卡牌，输出融合卡的数值。
-/// 规则（M4 版）：
-/// <list type="bullet">
-/// <item>伤害 = 两张牌的伤害之和；格挡 = 两张牌的格挡之和。</item>
-/// <item>费用 = 两张牌费用之和 - 1（融合省下 1 点能量），夹在 0..4；X 费按 3 费折算。</item>
-/// <item>类型：有攻击牌就是攻击牌，否则是技能牌。</item>
-/// <item>词条：只继承两张材料“共有”的结构词条（消耗 / 虚无 / 固有 / 保留），
-///       避免融合后突然多出玩家没预料到的限制。</item>
-/// </list>
+/// 火堆选牌与实际合成共享材料规则。伤害保存每段的固定部分，不含动态加成、力量和附魔。
 /// </summary>
 public static class FusionMath
 {
-    /// <summary>X 费材料在费用计算里的折算值（X 无法直接相加，取一个中间档位）。</summary>
-    public const int XCostFallback = 3;
-
-    /// <summary>可以被融合卡继承的结构词条（不包含 不可打出 / 永恒 / 狡诈 这类特殊词条）。</summary>
+    /// <summary>以下词条取两张材料的并集，每种词条最多继承一次。</summary>
     private static readonly CardKeyword[] InheritableKeywords =
     [
         CardKeyword.Exhaust,
@@ -29,70 +19,102 @@ public static class FusionMath
         CardKeyword.Retain,
     ];
 
-    /// <summary>读取一张牌的基础伤害（没有 Damage 变量就算 0）。</summary>
-    public static int DamageOf(CardModel card)
+    /// <summary>只开放已核对过完整效果的原版牌。不能仅凭 Damage、Cards、Energy 等变量推断行为。</summary>
+    public static bool CanFuse(CardModel card) =>
+        card is (StrikeIronclad or Bash or Bludgeon or Break or TwinStrike or IronWave
+            or Conflagration or Thunderclap or Uppercut or PommelStrike
+            or DefendIronclad or ShrugItOff or Impervious or Taunt or Tremble
+            or BodySlam or AshenStrike or Bully or PerfectedStrike or PactsEnd or EvilEye)
+        && card.IsRemovable
+        && !card.Keywords.Contains(CardKeyword.Unplayable)
+        && !card.Keywords.Contains(CardKeyword.Sly)
+        && CostOf(card) >= 0
+        && card.Enchantment is null && card.Affliction is null;
+
+    private static bool IsDynamic(CardModel card) => card is BodySlam or AshenStrike or Bully or PerfectedStrike;
+
+    public static int DamageOf(CardModel card) => IsDynamic(card)
+        ? card.DynamicVars.CalculationBase.IntValue : Variable(card, "Damage");
+
+    public static int BlockOf(CardModel card) => Variable(card, "Block");
+
+    /// <summary>读取包含永久升级的基础费用，忽略临时改费。X 费仅用于排除材料。</summary>
+    public static int CostOf(CardModel card) => card.EnergyCost.CostsX ? -1 : card.EnergyCost.GetWithModifiers(CostModifiers.None);
+
+    private static int Variable(CardModel card, string name, int fallback = 0) =>
+        card.DynamicVars.TryGetValue(name, out var variable) ? variable.IntValue : fallback;
+
+    private static (int Damage, int HitCount, FusionRules Rules) CombineDamage(CardModel first, CardModel second)
     {
-        int plain = Var(card, "Damage");
-        if (plain != 0)
+        int firstDamage = DamageOf(first);
+        int secondDamage = DamageOf(second);
+        int firstHits = Variable(first, "HitCount", 1);
+        int secondHits = Variable(second, "HitCount", 1);
+        int damage = firstDamage + secondDamage;
+        int hits = Math.Max(firstHits, secondHits);
+        FusionRules rules = FusionRules.Combine(first, second);
+
+        if (rules.Scales)
         {
-            return plain;
+            // 动态材料的固定底伤始终保留。撞击或多段接管时只舍弃普通攻击的底伤。
+            bool takeover = rules.PerBlock > 0 || hits > 1;
+            bool group = first.TargetType == TargetType.AllEnemies || second.TargetType == TargetType.AllEnemies;
+            if (takeover)
+            {
+                damage = (IsDynamic(first) ? firstDamage : 0) + (IsDynamic(second) ? secondDamage : 0);
+            }
+
+            // 折半必须等到动态值加入之后。撞击配单段群攻时完整保留格挡值。
+            return (damage, hits, rules with { Halve = group && (hits > 1 || rules.PerBlock == 0) });
         }
 
-        // 计算型伤害（灰烬打击这类 CalculatedDamage + CalculationBase）拿不到 Damage，
-        // 用 CalculationBase 近似，总比读出 0 强。
-        return Var(card, "CalculationBase");
-    }
-
-    /// <summary>读取一张牌的基础格挡。</summary>
-    public static int BlockOf(CardModel card)
-    {
-        int plain = Var(card, "Block");
-        if (plain != 0)
+        // 不造成伤害的材料（包括指向敌人的挑衅、战栗）不触发跨段数或单群折扣。
+        if (firstDamage > 0 && secondDamage > 0)
         {
-            return plain;
+            if ((firstHits > 1) != (secondHits > 1))
+            {
+                damage /= 2;
+            }
+
+            if ((first.TargetType == TargetType.AllEnemies) != (second.TargetType == TargetType.AllEnemies))
+            {
+                damage /= 2;
+            }
         }
 
-        return Var(card, "CalculatedBlock") != 0 ? Var(card, "CalculationBase") : 0;
+        return (damage, hits, rules);
     }
 
-    private static int Var(CardModel card, string name) =>
-        card.DynamicVars.TryGetValue(name, out var v) ? (int)v.BaseValue : 0;
-
-    /// <summary>读取一张牌的基础费用（X 费返回 -1）。</summary>
-    public static int CostOf(CardModel card) =>
-        card.EnergyCost.CostsX ? -1 : card.EnergyCost.Canonical;
-
-    public static FusionResult Compute(CardModel a, CardModel b)
+    public static FusionResult Compute(CardModel first, CardModel second)
     {
-        // 不传随机数时按「白卡」产出，方便单测与内部调用。
-        return Compute(a, b, 0, 0, Random.Shared);
+        return Compute(first, second, 0, 0, Random.Shared);
     }
 
     /// <summary>
     /// 带稀有度抽取的完整计算：先按公式算基础数值，再按幕数 / 材料品质 / 保底抽档位。
     /// 附魔不在这里挑，交给 <see cref="FusionEnchantments.Apply"/> 在落卡时挂到原版附魔系统上。
     /// </summary>
-    public static FusionResult Compute(CardModel a, CardModel b, int actIndex, int pity, Random rng)
+    public static FusionResult Compute(CardModel first, CardModel second, int actIndex, int pity, Random rng)
     {
-        int damage = DamageOf(a) + DamageOf(b);
-        int block = BlockOf(a) + BlockOf(b);
+        if (!CanFuse(first) || !CanFuse(second))
+        {
+            throw new ArgumentException($"不支持的融合组合：{first.Id.Entry} + {second.Id.Entry}");
+        }
 
-        int costA = CostOf(a);
-        int costB = CostOf(b);
-        int effectiveA = costA < 0 ? XCostFallback : costA;
-        int effectiveB = costB < 0 ? XCostFallback : costB;
-        int cost = Math.Clamp(effectiveA + effectiveB - 1, 0, 4);
+        (int damage, int hitCount, FusionRules rules) = CombineDamage(first, second);
+        int block = BlockOf(first) + BlockOf(second);
+        int cost = Math.Clamp(CostOf(first) + CostOf(second) - 1, 0, 4);
 
-        bool isAttack = a.Type == CardType.Attack || b.Type == CardType.Attack;
+        bool isAttack = first.Type == CardType.Attack || second.Type == CardType.Attack;
         CardType type = isAttack ? CardType.Attack : CardType.Skill;
 
         List<CardKeyword> keywords = InheritableKeywords
-            .Where(k => a.Keywords.Contains(k) && b.Keywords.Contains(k))
+            .Where(keyword => first.Keywords.Contains(keyword) || second.Keywords.Contains(keyword))
             .ToList();
 
-        string materialNames = $"{DisplayName(a)}+{DisplayName(b)}";
+        string materialNames = $"{DisplayName(first)}+{DisplayName(second)}";
 
-        (FusionRarity rarity, int nextPity) = FusionOdds.Roll([a.Rarity, b.Rarity], actIndex, pity, rng);
+        (FusionRarity rarity, int nextPity) = FusionOdds.Roll([first.Rarity, second.Rarity], actIndex, pity, rng);
         FusionEnchant enchant = FusionEnchant.None;
 
         if (FusionOdds.ReadDebugOverride() is { } forced)
@@ -101,30 +123,25 @@ public static class FusionMath
             enchant = forced.Enchant;
         }
 
-        TargetType target = ResolveTarget(a, b);
-        FusionEffects effects = FusionEffects.Of(a) + FusionEffects.Of(b);
+        TargetType target = ResolveTarget(first, second);
+        FusionEffects effects = FusionEffects.Of(first) + FusionEffects.Of(second);
 
-        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity, target, effects);
+        return new FusionResult(damage, block, cost, type, keywords, materialNames, rarity, enchant, nextPity, target, effects, hitCount, rules);
     }
 
     /// <summary>
-    /// 融合卡的指向规则：有材料要求选目标，融合卡就保留该要求；都不要求就打成"对自己"（无需选目标）。
-    /// 目前只处理单体敌人 / 全体敌人两档（多人模式的 AnyAlly 等先不管）。
+    /// 群体优先，其次是指定敌人，只有两张自用技能才无需选敌且只影响自己。
     /// </summary>
-    public static TargetType ResolveTarget(CardModel a, CardModel b)
+    public static TargetType ResolveTarget(CardModel first, CardModel second)
     {
-        bool allEnemies = a.TargetType == TargetType.AllEnemies || b.TargetType == TargetType.AllEnemies;
-        if (allEnemies)
+        if (first.TargetType == TargetType.AllEnemies || second.TargetType == TargetType.AllEnemies)
         {
             return TargetType.AllEnemies;
         }
 
-        bool singleEnemy = IsSingleEnemy(a.TargetType) || IsSingleEnemy(b.TargetType);
+        bool singleEnemy = first.TargetType == TargetType.AnyEnemy || second.TargetType == TargetType.AnyEnemy;
         return singleEnemy ? TargetType.AnyEnemy : TargetType.Self;
     }
-
-    private static bool IsSingleEnemy(TargetType target) =>
-        target is TargetType.AnyEnemy or TargetType.RandomEnemy;
 
     /// <summary>取材料牌不带升级后缀的显示名（用于融合卡的动态卡名）。</summary>
     public static string DisplayName(CardModel card) =>

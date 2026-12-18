@@ -15,7 +15,7 @@ internal static class RestSiteGeneratePatch
     [HarmonyPostfix]
     private static void AddFusionOption(Player player, List<RestSiteOption> __result)
     {
-        if (__result.Any(o => o.OptionId == "FUSION"))
+        if (!FusionRestSiteOption.SupportsPlayer(player) || __result.Any(option => option.OptionId == "FUSION"))
         {
             return;
         }

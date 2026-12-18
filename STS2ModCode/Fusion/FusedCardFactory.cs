@@ -28,47 +28,33 @@ public static class FusedCardFactory
                 _ => ModelDb.Card<FusedSkill1>(),
             };
 
-        CardModel card = owner.RunState.CreateCard(canonical, owner);
-
-        if (card is FusedCardBase fused)
+        var fused = (FusedCardBase)owner.RunState.CreateCard(canonical, owner);
+        try
         {
             int keywordMask = ToMask(result.Keywords);
 
-            FusedCardBase.FusedDamage.Set(fused, result.Damage);
-            FusedCardBase.FusedBlock.Set(fused, result.Block);
-            FusedCardBase.FusedMaterials.Set(fused, result.MaterialNames);
-            FusedCardBase.FusedKeywordMask.Set(fused, keywordMask);
-            FusedCardBase.FusedRarityValue.Set(fused, (int)result.Rarity);
-
-            // 指向方式：材料里有攻击/单体牌就保留选敌，全是防御这种就"对自己"、直接打出。
-            fused.FusedTarget = result.Target;
-            FusedCardBase.FusedTargetValue.Set(fused, (int)result.Target);
-        FusedCardBase.FusedEffectValue.Set(fused, result.Effects.Pack());
-
-            // 运行时以弱表为准（存档序列化仍靠上面的 state）。
-            FusedCardBase.AttachMeta(
-                fused,
-                new FusedCardBase.FusionMetaData(
-                    result.Damage,
-                    result.Block,
-                    keywordMask,
-                    result.MaterialNames,
-                    (int)result.Rarity,
-                    result.Effects));
-
-            fused.ApplyInheritedKeywords();
-
-            // DynamicVars 是惰性初始化的：卡牌一创建就可能被读一次（卡面描述/图鉴），
-            // 那时 state 还没挂上，拿到的会是 0。这里挂完 state 再把 BaseValue 覆盖成真实数值。
-            fused.RefreshDynamicVars();
+            fused.SetFusionState(new FusedCardBase.FusionMetaData(
+                result.Damage,
+                result.Block,
+                keywordMask,
+                result.MaterialNames,
+                (int)result.Rarity,
+                result.Effects,
+                result.HitCount,
+                result.Rules), result.Target);
 
             // 附魔交给原版系统：数值加成、触发、卡面横幅、存档都由引擎负责。
             // 白卡不附魔；蓝 / 金按池子随机（受 CanEnchant 限制，例如技能牌吃不到攻击类附魔）。
             FusionEnchant enchant = FusionEnchantments.Apply(fused, result.Rarity, rng, result.Enchant);
             Entry.Logger.Info($"[Fusion] enchanted {fused.Id.Entry} with {enchant} (rarity={result.Rarity})");
+            return fused;
         }
-
-        return card;
+        catch
+        {
+            // 创建时已经登记到本局。失败时只撤销尚未入牌组的成品。
+            owner.RunState.RemoveCard(fused);
+            throw;
+        }
     }
 
     private static int ToMask(IReadOnlyList<CardKeyword> keywords)

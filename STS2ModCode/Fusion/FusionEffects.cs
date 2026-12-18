@@ -1,13 +1,11 @@
 using MegaCrit.Sts2.Core.Localization;
-using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
 
 namespace STS2Mod.Fusion;
 
 /// <summary>
-/// 融合卡继承下来的"状态类"效果。只做四类最常用的：易伤 / 虚弱 / 力量 / 敏捷。
-/// 这四类在原版卡里都写成 <c>PowerVar&lt;T&gt;</c>（名字就是 Power 类型名），
-/// 所以可以从材料的 <c>DynamicVars</c> 里直接读出来，不需要按卡 id 维护表。
+/// 融合卡的即时效果。保留六个存档字段，已生成的旧卡仍能按原数值结算。
 /// </summary>
 public readonly record struct FusionEffects(
     int Vulnerable,
@@ -22,13 +20,13 @@ public readonly record struct FusionEffects(
     public bool IsEmpty =>
         Vulnerable <= 0 && Weak <= 0 && Strength <= 0 && Dexterity <= 0 && Draw <= 0 && Energy <= 0;
 
-    public static FusionEffects operator +(FusionEffects a, FusionEffects b) => new(
-        a.Vulnerable + b.Vulnerable,
-        a.Weak + b.Weak,
-        a.Strength + b.Strength,
-        a.Dexterity + b.Dexterity,
-        a.Draw + b.Draw,
-        a.Energy + b.Energy);
+    public static FusionEffects operator +(FusionEffects first, FusionEffects second) => new(
+        first.Vulnerable + second.Vulnerable,
+        first.Weak + second.Weak,
+        first.Strength + second.Strength,
+        first.Dexterity + second.Dexterity,
+        first.Draw + second.Draw,
+        first.Energy + second.Energy);
 
     public int Pack() =>
         Vulnerable | (Weak << 6) | (Strength << 12) | (Dexterity << 18) | (Draw << 24) | (Energy << 28);
@@ -41,45 +39,19 @@ public readonly record struct FusionEffects(
         (raw >> 24) & 0x0F,
         (raw >> 28) & 0x07);
 
-    /// <summary>读一张牌的 DynamicVars，挑出四类 PowerVar 的数值。</summary>
-    public static FusionEffects Of(CardModel card)
+    /// <summary>按原版牌的实际语义取值；例如「契约终结」的 Cards 是门槛，「跃跃欲试」的 Energy 是降费。</summary>
+    public static FusionEffects Of(CardModel card) => card switch
     {
-        int vulnerable = 0, weak = 0, strength = 0, dexterity = 0, draw = 0, energy = 0;
-
-        foreach (DynamicVar variable in card.DynamicVars.Values)
+        Bash or Break or Taunt or Thunderclap or Tremble =>
+            None with { Vulnerable = card.DynamicVars.Vulnerable.IntValue },
+        Uppercut => None with
         {
-
-            int amount = variable.IntValue;
-            if (amount <= 0)
-            {
-                continue;
-            }
-
-            switch (variable.Name)
-            {
-                case "VulnerablePower":
-                    vulnerable += amount;
-                    break;
-                case "WeakPower":
-                    weak += amount;
-                    break;
-                case "StrengthPower":
-                    strength += amount;
-                    break;
-                case "DexterityPower":
-                    dexterity += amount;
-                    break;
-                case "Cards":
-                    draw += amount;
-                    break;
-                case "Energy":
-                    energy += amount;
-                    break;
-            }
-        }
-
-        return new FusionEffects(vulnerable, weak, strength, dexterity, Math.Min(draw, 6), Math.Min(energy, 3));
-    }
+            Weak = card.DynamicVars["Power"].IntValue,
+            Vulnerable = card.DynamicVars["Power"].IntValue,
+        },
+        PommelStrike or ShrugItOff => None with { Draw = card.DynamicVars.Cards.IntValue },
+        _ => None,
+    };
 
     /// <summary>
     /// 从"材料名"反查效果：老存档（本功能上线前融合的卡）没有效果位，
@@ -114,9 +86,15 @@ public readonly record struct FusionEffects(
         return total;
     }
 
-    /// <summary>描述行：按「己方在前、敌方在后」拼成一段，交给 <c>{EffectLine}</c> 占位符。</summary>
-    public string ToDescriptionLine()
+    /// <summary>描述与打出顺序一致，群体负面效果明确标注作用范围。</summary>
+    public (string DrawLine, string EffectLine) DescriptionParts(bool allEnemies, bool hasDamageOrBlock)
     {
+        if (IsEmpty)
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        string drawLine = Draw > 0 ? Format("STS2_MOD_FUSION_DRAW", Draw) : string.Empty;
         List<string> parts = [];
 
         if (Strength > 0)
@@ -124,32 +102,34 @@ public readonly record struct FusionEffects(
             parts.Add(Format("STS2_MOD_FUSION_GAIN_STRENGTH", Strength));
         }
 
-        if (Dexterity > 0)
-        {
-            parts.Add(Format("STS2_MOD_FUSION_GAIN_DEXTERITY", Dexterity));
-        }
-
-        if (Vulnerable > 0)
-        {
-            parts.Add(Format("STS2_MOD_FUSION_APPLY_VULNERABLE", Vulnerable));
-        }
-
-        if (Weak > 0)
-        {
-            parts.Add(Format("STS2_MOD_FUSION_APPLY_WEAK", Weak));
-        }
-
-        if (Draw > 0)
-        {
-            parts.Add(Format("STS2_MOD_FUSION_DRAW", Draw));
-        }
-
         if (Energy > 0)
         {
             parts.Add(Format("STS2_MOD_FUSION_GAIN_ENERGY", Energy));
         }
 
-        return parts.Count == 0 ? string.Empty : string.Concat(parts);
+        if (Dexterity > 0)
+        {
+            parts.Add(Format("STS2_MOD_FUSION_GAIN_DEXTERITY", Dexterity));
+        }
+
+        if (Weak > 0)
+        {
+            parts.Add(Format(allEnemies ? "STS2_MOD_FUSION_APPLY_WEAK_ALL" : "STS2_MOD_FUSION_APPLY_WEAK", Weak));
+        }
+
+        if (Vulnerable > 0)
+        {
+            parts.Add(Format(allEnemies ? "STS2_MOD_FUSION_APPLY_VULNERABLE_ALL" : "STS2_MOD_FUSION_APPLY_VULNERABLE", Vulnerable));
+        }
+
+        string separator = LocManager.Instance.Language == "zhs" ? string.Empty : " ";
+        if (Draw > 0 && (hasDamageOrBlock || parts.Count > 0))
+        {
+            drawLine += separator;
+        }
+
+        string prefix = hasDamageOrBlock && parts.Count > 0 ? separator : string.Empty;
+        return (drawLine, prefix + string.Join(separator, parts));
     }
 
     private static string Format(string key, int count)

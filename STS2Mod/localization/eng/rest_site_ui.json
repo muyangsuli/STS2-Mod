@@ -1,5 +1,5 @@
 {
   "OPTION_FUSION.name": "Fusion",
-  "OPTION_FUSION.description": "Choose two cards and fuse them into a new one. Once per rest site. Vulnerable/Weak/Strength/Dexterity/draw/energy are inherited; other effects are not.",
-  "OPTION_FUSION.descriptionDisabled": "You need at least two removable cards, and fusion can only be used once per rest site."
+  "OPTION_FUSION.description": "Fuse two cards once per rest site. Inherit Exhaust, Ethereal, Innate and Retain. Draw from materials first. Uncommon and Rare results gain one eligible enchantment. Mixed hit patterns and target scopes each halve fixed damage. Scaling attacks use the formula shown.",
+  "OPTION_FUSION.descriptionDisabled": "Once per rest site. Requires two supported, removable, unenchanted Ironclad Attacks or Skills. Fused cards cannot be fused again."
 }
